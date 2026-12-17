@@ -11,7 +11,9 @@ final class Player {
     final Surface surface;
     final Map<Long,byte[]> poses=new LinkedHashMap<>();
     int eye=1024,height=1024;
-    boolean hevc;
+    boolean hevc,desktop;
+    long losses,bytes,skipped;
+    float decodeMs,latchMs;
     String label(){return hevc?"HEVC":"AVC";}
     MediaCodec codec;
     final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
@@ -23,7 +25,7 @@ final class Player {
     }
     synchronized void reset(){
         if(codec!=null){try{codec.stop();codec.release();}catch(Exception ignored){}codec=null;}
-        poses.clear();pending=false;waitIDR=true;seq=outputs=displayed=matched=lastOutput=0;lastStamp=-1;
+        losses=bytes=skipped=0;decodeMs=latchMs=0;poses.clear();pending=false;waitIDR=true;seq=outputs=displayed=matched=lastOutput=0;lastStamp=-1;
     }
     void drain(){
         for(;;){
@@ -33,7 +35,9 @@ final class Player {
             if(id<0)continue;
             boolean usable=(info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0&&info.size>0;
             if(!usable){codec.releaseOutputBuffer(id,false);continue;}
+            if(pending)skipped++;
             lastOutput=info.presentationTimeUs;
+            decodeMs=.85f*decodeMs+.15f*(System.nanoTime()/1000-lastOutput)/1000f;
             codec.releaseOutputBuffer(id,lastOutput*1000L);
             outputs++;pending=true;
         }
@@ -51,10 +55,10 @@ final class Player {
             hevc=vps;
             String mime=hevc?MediaFormat.MIMETYPE_VIDEO_HEVC:MediaFormat.MIMETYPE_VIDEO_AVC;
             int w=!hevc&&eye==2064?1920:eye,h=!hevc&&eye==2064?1920:height;
-            texture.setDefaultBufferSize(2*w,h);
-            MediaFormat f=MediaFormat.createVideoFormat(mime,2*w,h);
+            w=desktop?w:2*w;texture.setDefaultBufferSize(w,h);
+            MediaFormat f=MediaFormat.createVideoFormat(mime,w,h);
             codec=MediaCodec.createDecoderByType(mime);
-            Log.i("Lumen","Decoder "+codec.getName()+" "+label()+" "+(2*w)+"x"+h);
+            Log.i("Lumen","Decoder "+codec.getName()+" "+label()+" "+w+"x"+h);
             f.setInteger("low-latency",1);
             f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,4194304);
             codec.configure(f,surface,null,0);
@@ -63,7 +67,7 @@ final class Player {
         }
         drain();
         int id=codec.dequeueInputBuffer(3000);
-        if(id<0){waitIDR=true;return;}
+        if(id<0){losses++;waitIDR=true;return;}
         waitIDR=false;
         ByteBuffer data=codec.getInputBuffer(id);
         data.clear();data.put(b,89,b.length-89);
@@ -71,7 +75,7 @@ final class Player {
         poses.put(pts,Arrays.copyOfRange(b,1,89));
         if(poses.size()>40)poses.remove(poses.keySet().iterator().next());
         codec.queueInputBuffer(id,0,b.length-89,pts,0);
-        seq++;drain();
+        seq++;bytes+=b.length;drain();
         long now=android.os.SystemClock.elapsedRealtime();
         if(now-report>=2000){
             Log.i("Lumen",label()+" in="+seq+" decoded="+outputs+" latched="+displayed+" matched="+matched);
@@ -94,6 +98,7 @@ final class Player {
             pose=poses.get(lastOutput);
             if(pose==null)return null;
         }
+        latchMs=.85f*latchMs+.15f*(System.nanoTime()-stamp)/1000000f;
         lastStamp=stamp;pending=stamp/1000L<lastOutput;
         texture.getTransformMatrix(matrix);
         ++displayed;return pose;

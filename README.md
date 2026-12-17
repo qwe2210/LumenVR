@@ -2,9 +2,11 @@
 
 # Lumen VR
 
-**English** · [简体中文](README.zh-CN.md)　 | 　[Downloads](https://github.com/qwe2210/LumenVR/releases/tag/v1.6.0) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/qwe2210/LumenVR/issues)
+**English** · [Simplified Chinese](README.zh-CN.md)　 | 　[Stable downloads (1.6)](https://github.com/qwe2210/LumenVR/releases/tag/v1.6.0) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/qwe2210/LumenVR/issues)
 
-Run a compatible **macOS VR application** on a Mac and stream its stereo view and audio to Meta Quest 3. Start in a room rendered on the headset, open an approved application or browse a folder you chose on the Mac. The host leaves the system VR runtime unchanged. The current app interface is in Simplified Chinese.
+Run a compatible **macOS VR application** on a Mac and stream its stereo view and audio to Meta Quest 3. Start in a room rendered on the headset. Launch an approved VR app or bring your Mac desktop into the room. Lumen leaves the system VR runtime and Mac display settings untouched.
+
+**Version 1.7 preview** · Build both apps from this revision for the features below. The linked 1.6 release predates desktop streaming and English menus. Select **Settings → Language → English** on Mac. Choose **English** at the top of the pairing screen or room on Quest. Each device remembers its own choice.
 
 **How Lumen VR was built.** OpenAI Codex wrote most of the project's original code, tests and documentation. **qwe2210** defined the requirements, made product decisions and tested the experience on a Mac and Quest 3. Feedback from those hands-on sessions guided subsequent revisions.
 
@@ -15,12 +17,12 @@ Run a compatible **macOS VR application** on a Mac and stream its stereo view an
 - Connect over USB, a shared LAN or a Wi-Fi group created by the headset.
 - Use Touch controllers or hand tracking in the room. In a game, open the local menu with the **left ☰** button or a long thumb–middle finger pinch. Resume, mute, confirm exit or open ⚙ for seated mode and haptics. B remains available to games.
 - Stream 48 kHz stereo audio and return poses, controller inputs and supported haptic commands. Tracking includes stage, floor and velocity data when available. Hand gestures map to a subset of controls.
-- Choose per-eye output up to 2064 × 2208 (HEVC), including 1832 × 1920 (AVC). The target is 72 FPS. Output size may differ from the game's internal resolution.
-- Share one folder read-only for image and UTF-8 previews. Sharing is off by default. Choose a dedicated folder without sensitive content.
+- Choose per-eye output up to 2064 × 2208 (HEVC), including 1832 × 1920 (AVC). Request 72, 80, 90 or experimental 120 Hz. Actual frame rates depend on the scene, hardware and network. Output size may differ from the game's internal resolution.
+- Bring **Mac Desktop** into the room or in-game menu. Choose view-only or interactive access per connection. Desktop sharing replaces the file browser.
 
 ## Compatibility
 
-| Component | Support in v1.6.0 |
+| Component | Support in the 1.7 preview |
 |---|---|
 | Mac | macOS 14+, Metal-capable GPU and hardware video encoding. Process audio capture requires macOS 14.2+ and permission. |
 | Headset | Quest 3 tested. Quest 3S is declared in the manifest and has a resolution preset, without hardware verification. Developer mode and USB debugging are needed to sideload the APK. |
@@ -33,38 +35,56 @@ Run a compatible **macOS VR application** on a Mac and stream its stereo view an
 
 All three render paths use Metal for composition. Layers are blended in order. Inter-layer depth occlusion, cross-process overlays, the SteamVR dashboard and full skeletal input are outside this release.
 
-**Test evidence.** The 1.6 calibration suite passed 47 local graphics cases across two CPU architectures. During pre-release USB tests on Quest 3, the headset consumed 688 OpenVR and 672 OpenXR video frames in separate windows of about ten seconds, with matching poses for every consumed frame. These measurements cover calibration scenes only. See the [test record in Chinese](Tests/兼容性实测.md) for conditions and limitations.
+**Test evidence.** The 1.6 calibration suite passed 47 local graphics cases across two CPU architectures. During pre-release USB tests on Quest 3, the headset consumed 688 OpenVR and 672 OpenXR video frames in separate windows of about ten seconds, with matching poses for every consumed frame. These measurements cover calibration scenes only. See the [test record in Chinese](Tests/%E5%85%BC%E5%AE%B9%E6%80%A7%E5%AE%9E%E6%B5%8B.md) for conditions and limitations.
 
 ## Install
 
-1. Download [Lumen-macOS-v1.6.0.zip](https://github.com/qwe2210/LumenVR/releases/download/v1.6.0/Lumen-macOS-v1.6.0.zip), [Lumen-Quest-v1.6.0.apk](https://github.com/qwe2210/LumenVR/releases/download/v1.6.0/Lumen-Quest-v1.6.0.apk) and [SHA256SUMS.txt](https://github.com/qwe2210/LumenVR/releases/download/v1.6.0/SHA256SUMS.txt) into one folder. Run `shasum -a 256 -c SHA256SUMS.txt` there. Both files should report `OK`.
-2. Extract the ZIP and copy `Lumen.app` to Applications. This build is **ad hoc signed and not notarized by Apple**. If blocked, verify the source and checksums, then follow [Apple’s per-app instructions](https://support.apple.com/en-us/102445). Keep system security enabled.
+1. [Build this revision](#build-from-a-clean-clone) and open the resulting build folder.
+2. Open `Lumen.app` from that folder. This build is **ad hoc signed and not notarized by Apple**. If blocked, verify the source and checksums, then follow [Apple’s per-app instructions](https://support.apple.com/en-us/102445). Keep system security enabled.
 3. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools). For USB, the Mac app looks for `adb` in `~/Library/Android/sdk/platform-tools`, Homebrew's standard bin directories and the Genymotion app bundle. Add the chosen directory to your shell's PATH for the following commands.
-4. Connect one Quest with a data cable. Unlock it and allow USB debugging. Run the following in the download folder.
+4. Connect one Quest with a data cable. Unlock it and allow USB debugging. Run the following in the build folder.
 
 ```sh
 adb devices
-adb -d install -r Lumen-Quest-v1.6.0.apk
+adb -d install -r Lumen-Quest.apk
 ```
 
-The headset should appear as `device`. The package is `studio.lumen.bridge`, version code 21. The release retains the 1.6 test signing identity. Separately signed builds cannot replace it in place. The Mac identifier is `studio.lumen.host`.
+The headset should appear as `device`. The package is `studio.lumen.bridge`, version code 22. Separately signed builds cannot replace it in place. The Mac identifier is `studio.lumen.host`.
 
 ## Connect and launch
 
-Start with USB. Open **串流总览** (Overview) on the Mac. To change applications or quality, first stop the host with **停止主机**. For a first run, try 1536 × 1536 per eye.
+Start with USB. Open **Overview** on the Mac. To change applications or quality, first stop the host with **Stop host**. For a first run, try 1536 × 1536 per eye.
 
 | Mode | Steps |
 |---|---|
-| USB 数据线 | Select USB and click **连接 Quest 3**. ADB launches the client, forwards the port and pairs automatically. |
-| 无线局域网 | Join the same trusted LAN. Start the LAN host. Open Lumen VR from Unknown Sources, select the matching host and enter the six-digit code shown on the Mac. |
-| 无线直连 | On Quest, allow nearby devices and create a DIRECT network. Join it from the Mac using the displayed Wi-Fi password. Start the direct host and select it inside Quest. Approve an unfamiliar headset on the Mac only for your own request. No separate pairing code is needed. The Mac may lose internet access on this Wi-Fi interface. |
+| USB cable | Select USB and click **Connect Quest 3**. ADB launches the client, forwards the port and pairs automatically. |
+| Local network | Join the same trusted LAN. Start the LAN host. Open Lumen VR from Unknown Sources, select the matching host and enter the six-digit code shown on the Mac. |
+| Wi-Fi Direct | On Quest, allow nearby devices and create a DIRECT network. Join it from the Mac using the displayed Wi-Fi password. Start the direct host and select it inside Quest. Approve an unfamiliar headset on the Mac only for your own request. No separate pairing code is needed. The Mac may lose internet access on this Wi-Fi interface. |
 
-Use trusted devices and private networks. The encrypted transport has not undergone an independent security audit. Direct mode remembers a headset identity. You can forget it in **串流设置** and change the network credentials there or on Quest.
+Use trusted devices and private networks. The encrypted transport has not undergone an independent security audit. Direct mode remembers a headset identity. You can forget it in **Settings** and change the network credentials there or on Quest.
+
+### Mac Desktop
+
+1. Connect the headset. On Mac, open **Mac Desktop** and choose **View only** or **Allow control**. The first requires Screen & System Audio Recording access. Control also requires Accessibility. If macOS requests a restart, reopen Lumen, reconnect, then grant access again. Turn off **Share system audio** before opening the desktop if other apps should stay private.
+2. Open **Mac Desktop** from the room or the in-game **☰** menu. Closing the panel restores the previous view. The game can keep running in the background. **Stop sharing** on Mac immediately revokes the grant. Closing the panel alone allows reopening it during the same connection. A new connection always starts with access off.
+3. Choose **Screen** to adjust width, distance, curvature and horizontal or vertical placement. Use **Center** to bring it back in front of you. Settings affect only the virtual surface.
+4. In control mode, aim and pull the trigger or pinch your index finger. Hold to drag. Use the stick vertically to scroll, or choose **Right click** before selecting a target. **Keyboard** provides letters, digits, symbols and navigation keys. A mouse connected to the Mac works as usual. A headset mouse needs OS pointer events delivered to the app.
+
+Only the main display is captured. Notifications, other visible windows and system audio may contain private information. Use trusted devices and close sensitive windows first. Protected video may be blank. The desktop uses hardware HEVC up to 60 fps. Two simultaneous streams require sufficient codec capacity.
+
+**Auto** chooses 1440p with a bitrate budget of at least 48 Mbps and 1080p below it. **1080p**, **1440p** and **4K** target the short edge (1080, 1440 or 2160 pixels), capped at source size. **Native** uses the display backing pixels. The encoded dimensions round to even pixels and the virtual surface keeps the source aspect ratio. If the hardware rejects a very large display, try a lower preset. Changing quality or audio closes the active panel. Reopen it from Quest.
+
+### Tuning and diagnostics
+
+- Choose a refresh rate in **Settings**. Quest requests a supported rate and reports the actual value. Start with 72 Hz for heavy scenes. Higher rates can increase power use and do not guarantee matching game FPS.
+- **Adaptive bitrate** treats the configured Mbps as a ceiling. It lowers the target after sustained write delays, increased round trips or decoder stalls and recovers gradually. The menu next to each app in **Library** stores independent resolution, refresh rate, bitrate, adaptation and ray tracing overrides. Reconnect after changing a profile. Ray tracing needs game support.
+- In **☰ → Settings**, turn on the performance panel. FPS counts newly latched stereo frames. Mbps shows received video and current target. RTT measures a feedback round trip. VT, TX, DEC and LAT show encoder time, socket write time, decoder output delay and time from decoder input to texture latch in ms. LAT includes DEC. DROP shows host skips and client losses or superseded outputs. These metrics do not measure motion-to-photon latency.
+- After an unexpected interruption, a paired 1.7 headset with the same device signing key can retry for about 15 seconds. The host drains the game socket during that window. Recovery depends on the network, USB forwarding and the game staying alive. Desktop sharing is never restored automatically.
 
 ### Bring a game
 
-1. Under **应用库 → 添加应用…** (Library → Add), select a trusted Mac `.app` or executable. A paired headset can launch listed apps. Choose **自动** for OpenXR/OpenVR, **仅 OpenXR** to disable the OpenVR override or **使用 Intel 版本** for a universal game with Intel-only plugins.
-2. Connect, then launch from the headset room or click **开始串流** on Mac. Choose VR mode inside the game if needed. Save in-game before confirming exit in the ☰ menu.
+1. Under **Library → Add app…**, select a trusted Mac `.app` or executable. A paired headset can launch listed apps. Choose **Auto** for OpenXR/OpenVR, **OpenXR only** to disable the OpenVR override or **Run Intel version** for a universal game with Intel-only plugins.
+2. Connect, then launch from the headset room or click **Start stream** on Mac. Choose VR mode inside the game if needed. Save in-game before confirming exit in the ☰ menu.
 3. Developers can follow [the integration notes](INTEGRATION.md). To try stereo without a game, build the test clients below and add `build/Lumen-Graphics/Lumen Layers` or `Lumen OpenVR`. Keep the adjacent build of `Lumen.app` in place.
 
 ## Build from a clean clone
@@ -72,8 +92,7 @@ Use trusted devices and private networks. The encrypted transport has not underg
 On macOS, install recent Xcode Command Line Tools with Swift, Clang and the macOS SDK, plus Python 3.9+. For Quest, use JDK 21, Android SDK Platform 35, Build Tools 35.0.0 and NDK r27c (27.2.12479018). These scripts use the macOS NDK toolchain. The necessary runtime libraries and headers are [vendored](DEPENDENCIES.md).
 
 ```sh
-git clone --branch v1.6.0 https://github.com/qwe2210/LumenVR.git
-cd LumenVR
+# From the root of the 1.7 source checkout
 ./build-mac.sh
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 # With Android command-line tools installed, provision missing SDK packages
@@ -100,12 +119,12 @@ The tests use a Metal-capable session, local sockets and a generated stereo test
 ## Troubleshooting
 
 - **Waiting for video?** Wake the headset, launch through Lumen and try the Layers client. Check the game’s loader, architecture, VR mode and library validation. A launcher must preserve the child process environment and connection.
-- **No USB connection?** Check `adb devices`, accept debugging in the headset, disconnect other Android devices and click **重试 USB**. File-transfer permission alone is insufficient.
-- **No audio?** Enable game audio capture in **串流设置**, grant macOS audio recording permission and relaunch the game. A game can also supply stereo PCM directly. Calibration boards normally run silently.
+- **No USB connection?** Check `adb devices`, accept debugging in the headset, disconnect other Android devices and click **Retry USB**. File-transfer permission alone is insufficient.
+- **No audio?** Enable game audio capture in **Settings**, grant macOS audio recording permission and relaunch the game. A game can also supply stereo PCM directly. Calibration boards normally run silently.
 - **Stutter or double vision?** Exit if uncomfortable. Lower resolution and bitrate, compare USB with LAN and check the stereo calibration board before trying the game again.
 
 ## Feedback and licensing
 
 [Open an issue](https://github.com/qwe2210/LumenVR/issues/new/choose) with OS versions, Mac chip, headset, connection mode, runtime, renderer and redacted steps to reproduce. Keep pairing codes, passwords, private paths and personal files out of reports.
 
-Original Lumen VR code © 2026 qwe2210, [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md). Open **许可证与第三方声明…** on Mac or **开源许可** in the headset room to review the offline copies.
+Original Lumen VR code © 2026 qwe2210, [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md). Open **Licenses and third-party notices…** on Mac or **Licenses** in the headset room to review the offline copies.

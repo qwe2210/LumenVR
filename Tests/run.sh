@@ -10,9 +10,11 @@ clang++ -std=c++17 -IVendor Tests/Hands.cpp -o "$tmp/Hands"
 "$tmp/Hands"
 clang++ -std=c++17 -IVendor Tests/SpatialMath.cpp -o "$tmp/SpatialMath"
 "$tmp/SpatialMath"
+clang++ -std=c++17 -IVendor Tests/Screen.cpp -o "$tmp/Screen"
+"$tmp/Screen"
 python3 Tests/spatial.py
-for name in FilesTest GameTest; do
-  swiftc -O -module-cache-path "$(cd "$tmp" && pwd -P)/modules" Host/{Beacon,Files,Link,Hub,Sound}.swift "Tests/$name.swift" -o "$tmp/$name"
+for name in DesktopTest GameTest; do
+  swiftc -O -module-cache-path "$(cd "$tmp" && pwd -P)/modules" Host/{Beacon,Desktop,StreamPolicy,Link,Hub,Sound}.swift "Tests/$name.swift" -o "$tmp/$name"
   "$tmp/$name"
 done
 python3 Tests/smoke.py

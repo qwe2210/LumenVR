@@ -246,7 +246,8 @@ int main(int argc, char** argv) {
             if(getenv("LUMEN_SOUND")){
                 int16_t pcm[480*2];
                 for(int n=0;n<480;n++){pcm[2*n]=n%48<24?96:-96;pcm[2*n+1]=-pcm[2*n];}
-                int packets=((frame+1)*100)/72-(frame*100)/72;
+                int hz=std::max(1,int(llround(1e9/state.predictedDisplayPeriod)));
+                int packets=((frame+1)*100)/hz-(frame*100)/hz;
                 for(int n=0;n<packets;n++)fwrite(pcm,1,sizeof pcm,stdout);
                 fflush(stdout);
             }

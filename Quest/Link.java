@@ -26,7 +26,8 @@ final class Link extends Thread {
     }
     synchronized void post(byte[] data){
         if(data[0]==2) newest=data;
-        else if(control.size()<16)control.add(data);
+        else if(control.size()<64)control.add(data);
+        else close();
         notifyAll();
     }
     void request(String op,Object... args){
@@ -77,7 +78,7 @@ final class Link extends Thread {
             Handshake exchange=new Handshake(in,out,mode,credential);
             key=exchange.key;
             byte[] hello=null;
-            if(mode!=Handshake.LAN){
+            {
                 try{hello=exchange.hello(Identity.device());}
                 catch(Exception e){
                     Log.w("Lumen","Device signing unavailable");
@@ -98,6 +99,8 @@ final class Link extends Thread {
                 reason=mode==Handshake.LAN?"连接已断开，请输入新配对码":"连接已断开，请重新连接";
                 if(packet[0]==1)ui.message(this,new JSONObject(new String(packet,1,packet.length-1,"UTF-8")));
                 if(packet[0]==5)ui.haptic(this,packet);
+                if(packet[0]==6)ui.workspace.video(this,packet);
+                if(packet[0]==7)ui.audio(this,packet);
                 if(packet[0]==4)ui.audio(this,packet);
                 if(packet[0]==3)ui.video(this,packet);
             }

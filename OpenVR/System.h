@@ -98,7 +98,7 @@ static EVRCompositorError GetLastPoseForTrackedDeviceIndex(uint32_t i,TrackedDev
 }
 static void ClearLastSubmittedFrame(){submitted[0]=submitted[1]=false;}
 static EVRCompositorError WaitGetPoses(TrackedDevicePose_t*r,uint32_t nr,TrackedDevicePose_t*g,uint32_t ng){
-    deadline=std::max(deadline+XrTime(1000000000/72),now());
+    deadline=std::max(deadline+XrTime(1000000000/liveHz.load()),now());
     std::this_thread::sleep_until(Clock::time_point(std::chrono::nanoseconds(deadline)));
     previous=current;bool paused=ShouldApplicationPause();
     if(!drainTracking()||(encoder&&encoder->failed))disconnected=true;
@@ -174,9 +174,9 @@ static uint32_t GetStringTrackedDeviceProperty(uint32_t i,ETrackedDeviceProperty
 }
 static float GetFloatTrackedDeviceProperty(uint32_t,ETrackedDeviceProperty key,ETrackedPropertyError *e){
     if(e)*e=TrackedProp_Success;
-    if(key==Prop_DisplayFrequency_Float)return 72;
+    if(key==Prop_DisplayFrequency_Float)return liveHz.load();
     if(key==Prop_UserIpdMeters_Float){auto d=current.eye[0].pose.position-current.eye[1].pose.position;return sqrtf(dot(d,d));}
-    if(key==Prop_SecondsFromVsyncToPhotons_Float)return 1.f/72;
+    if(key==Prop_SecondsFromVsyncToPhotons_Float)return 1.f/liveHz.load();
     if(e)*e=TrackedProp_UnknownProperty;return 0;
 }
 static int32_t GetInt32TrackedDeviceProperty(uint32_t i,ETrackedDeviceProperty key,ETrackedPropertyError*e){

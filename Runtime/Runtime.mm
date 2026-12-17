@@ -69,7 +69,7 @@ static Clock::time_point deadline;
 static XrTime now(){return chrono::duration_cast<chrono::nanoseconds>(Clock::now().time_since_epoch()).count();}
 #include "Tracking.h"
 static constexpr auto stereo=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-static constexpr int64_t period=1000000000/72;
+
 static constexpr int64_t metalFormats[]={81,71,80,70,MTLPixelFormatRGBA16Float,MTLPixelFormatDepth32Float};
 static constexpr int64_t vkFormats[]={VK_FORMAT_B8G8R8A8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_D32_SFLOAT};
 static constexpr int64_t glFormats[]={GL_SRGB8_ALPHA8,GL_RGBA8,GL_RGBA16F,GL_DEPTH_COMPONENT32F};
@@ -383,6 +383,7 @@ XrResult xrWaitFrame(XrSession,const XrFrameWaitInfo*,XrFrameState* o){
     if(!running)return XR_ERROR_SESSION_NOT_RUNNING;
     if(!o)return XR_ERROR_VALIDATION_FAILURE;
     if(waiting)return XR_ERROR_CALL_ORDER_INVALID;
+    const int64_t period=1000000000/liveHz.load();
     deadline=max(deadline+chrono::nanoseconds(period),Clock::now());
     this_thread::sleep_until(deadline);
     previous=current;

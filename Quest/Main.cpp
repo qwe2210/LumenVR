@@ -12,6 +12,8 @@
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO,"Lumen",__VA_ARGS__)
 #define XR(x) do { XrResult result_=(x);if(XR_FAILED(result_)){LOG("%s failed %d @%d",#x,result_,__LINE__);throw 1;} }while(0)
 #include "Room.h"
+#include "Refresh.h"
+#include "Screen.h"
 #include "Hands.h"
 #include "Spatial.h"
 static std::atomic<int> targetSize{(1920<<16)|1920};
@@ -39,6 +41,12 @@ struct App{
     Painter painter;
     Eye latched[2]; float matrix[16]={};
     jmethodID tick,ui,clean,menuOpacity,posture;
+    jmethodID desktopFrame,desktopPanel,performance,showMonitor,refresh;
+    jfloatArray desktopValues;
+    bool desktopOpen=false,showingStats=false;
+    Refresh displayRate;
+    int center=-1,owner=-1;
+    Pose anchor=zeroPose;
     jbyteArray packet;jfloatArray transform;
     XrPath path(const char *s){XrPath p;XR(xrStringToPath(instance,s,&p));return p;}
     void inputs(){
@@ -111,13 +119,13 @@ struct App{
         XrInstanceCreateInfoAndroidKHR platform{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
         platform.applicationVM=vm;platform.applicationActivity=activity;
         std::vector<const char*> extensions={XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
-        optical.extensions(extensions);spatial.extensions(extensions);
+        optical.extensions(extensions);spatial.extensions(extensions);displayRate.extensions(extensions);
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&platform;ci.enabledExtensionCount=uint32_t(extensions.size());ci.enabledExtensionNames=extensions.data();
         strcpy(ci.applicationInfo.applicationName,"Lumen");ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,34);
         auto created=xrCreateInstance(&ci,&instance);
         if(XR_FAILED(created)&&extensions.size()>2){
             LOG("Optional hand extensions rejected %d, retry Touch",created);
-            optical.available=spatial.extFloor=false;ci.enabledExtensionCount=2;
+            displayRate.enabled=optical.available=spatial.extFloor=false;ci.enabledExtensionCount=2;
             XR(xrCreateInstance(&ci,&instance));
         }else XR(created);
         XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO};sg.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
@@ -161,7 +169,14 @@ struct App{
         }
         painter.init(width,height);
         auto cls=env->GetObjectClass(activity);
-        env->CallVoidMethod(activity,env->GetMethodID(cls,"init","(I)V"),(jint)painter.movie);
+        env->CallVoidMethod(activity,env->GetMethodID(cls,"init","(II)V"),(jint)painter.movie,(jint)painter.desktop);
+        desktopValues=env->NewFloatArray(24);
+        desktopFrame=env->GetMethodID(cls,"desktopFrame","([FZ)I");
+        desktopPanel=env->GetMethodID(cls,"desktopPanel","(FFIFIIZ)Landroid/graphics/Bitmap;");
+        showMonitor=env->GetMethodID(cls,"showMonitor","()Z");
+        performance=env->GetMethodID(cls,"performance","(Z)Landroid/graphics/Bitmap;");
+        refresh=env->GetMethodID(cls,"refresh","(I)I");
+        displayRate.init(instance,session);
         clean=env->GetMethodID(cls,"clean","()V");
         ui=env->GetMethodID(cls,"panel","(IIZZZ)Landroid/graphics/Bitmap;");
         tick=env->GetMethodID(cls,"tick","([BZZ[F)[B");
@@ -229,6 +244,72 @@ struct App{
         if(click)LOG("%s select via %s",overlay?"Game menu":"Room",optical.shown[0]||optical.shown[1]?"hands":"Touch");
         if(bitmap){painter.upload(env,bitmap);env->DeleteLocalRef(bitmap);}
     }
+
+    void desk(Tracking& tr,Mesh& hud,const float* info){
+        Pose head=tr.eye[0].pose;head.position=(head.position+tr.eye[1].pose.position)*.5f;
+        if(first||center!=int(info[23])){
+            first=false;center=int(info[23]);
+            V look=rot(head.orientation,{0,0,-1});float a=atan2f(-look.x,-look.z)*.5f;
+            anchor={{0,sinf(a),0,cosf(a)},head.position};
+            owner=-1;
+            for(int i=0;i<2;++i)prevClick[i]=tr.hand[i].trigger>.55f||(tr.hand[i].buttons&1);
+        }
+        Screen s={info[16],info[17],info[21]};
+        float controls=info[22]/1440.f*s.w;
+        float shift=std::min(.53f,controls*.48f);
+        Pose plane=anchor;
+        plane.position=anchor.position+rot(anchor.orientation,{info[20],info[19]+shift,-info[18]});
+        auto point=[&](V a){return plane.position+rot(plane.orientation,a);};
+        auto strip=[&](float start,float end,float crop,float tag){
+            auto vertex=[&](float u,float v){return Vertex{point(s.at(u,v?end:start)),{u,v*crop,tag}};};
+            int n=s.curve<.001f?1:80;
+            for(int i=0;i<n;++i){
+                float a=float(i)/n,b=float(i+1)/n;
+                auto l=vertex(a,0),r=vertex(b,0),x=vertex(a,1),y=vertex(b,1);
+                hud.data.insert(hud.data.end(),{l,r,y,l,y,x});
+            }
+        };
+        strip(0,1,1,-2);
+        float start=1+.016f/s.h,end=start+controls/s.h;
+        strip(start,end,info[22]/900,-1);
+        int px=-1,py=-1,button=0;float x=-1,y=-1,wheel=0;
+        bool tap=false;
+        for(int i=0;i<2;++i){
+            optical.draw(hud,i,head.position);
+            auto& hand=tr.hand[i];
+            bool down=hand.trigger>.55f||(hand.buttons&1);
+            bool tapped=down&&!prevClick[i];prevClick[i]=down;
+            if(owner==i&&(!down||!(hand.buttons&8)))owner=-1;
+            if(!(hand.buttons&8))continue;
+            Pose r=mul(inv(plane),hand.aim);V dir=rot(r.orientation,{0,0,-1});
+            float u,v,t;
+            if(!s.intersect(r.position,dir,u,v,t)||v<0||v>end)continue;
+            V p=r.position+dir*t+V{0,0,.008f};
+            V tint=down?V{1,.74,.28}:V{.51,1,.85};
+            V dx={.0012f,0,0};
+            hud.quad(hand.aim.position-dx,hand.aim.position+dx,point(p)+dx,point(p)-dx,tint*.65f);
+            auto circle=[&](int k,float radius){return point(p+V{cosf(k*.314159f)*radius,sinf(k*.314159f)*radius,0});};
+            for(int k=0;k<20;k++)hud.quad(circle(k,.010),circle(k+1,.010),circle(k+1,.006),circle(k,.006),tint);
+            if(owner>=0&&owner!=i)continue;
+            if(v>=start){
+                if(tapped&&owner<0){px=int(1440*u);py=int(info[22]*(v-start)/(end-start));tap=true;}
+            }else if(v<=1&&!tap){
+                if(tapped)owner=i;
+                x=u;y=v;button=owner==i?1:0;wheel=hand.y;
+            }
+        }
+        auto bmp=env->CallObjectMethod(activity,desktopPanel,x,y,button,wheel,px,py,(jboolean)tap);
+        if(bmp){painter.upload(env,bmp);env->DeleteLocalRef(bmp);}
+    }
+    void displayStats(Mesh& hud){
+        auto bmp=env->CallObjectMethod(activity,performance,(jboolean)!showingStats);
+        if(bmp){painter.upload(env,bmp);env->DeleteLocalRef(bmp);}
+        auto head=latched[0].pose;
+        head.position=(head.position+latched[1].pose.position)*.5f;
+        auto at=[&](float u,float v){return Vertex{head.position+rot(head.orientation,{(u-.5f)*1.12f,.86f-v*.131f,-1.62f}),{u,v,-1}};};
+        auto a=at(0,0),b=at(1,0),c=at(1,1),d=at(0,1);
+        hud.data.insert(hud.data.end(),{a,b,c,a,c,d});
+    }
     void frame(){
         XrFrameState fs{XR_TYPE_FRAME_STATE};XR(xrWaitFrame(session,nullptr,&fs));XR(xrBeginFrame(session,nullptr));
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=fs.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -238,12 +319,14 @@ struct App{
         XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO};info.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;info.space=local;info.displayTime=end.displayTime;
         XrView views[2]={{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t count;XrViewState state{XR_TYPE_VIEW_STATE};
         XR(xrLocateViews(session,&info,&state,2,&count,views));
+        int desired=env->CallIntMethod(activity,refresh,displayRate.actual);
+        displayRate.tick(session,desired,end.displayTime,fs.predictedDisplayPeriod,focus);
         if(fs.shouldRender && count==2 && (state.viewStateFlags&3)==3){
             Tracking14 sample{};auto& t=sample.input;for(int i=0;i<2;i++)t.eye[i]={views[i].pose,views[i].fov};
             spatial.before(end.displayTime);readHands(t,sample.space,end.displayTime);
             bool wasInGame=streaming||overlay;
             optical.update(t,local,end.displayTime,focus,wasInGame);
-            bool b=t.hand[1].buttons&2,back=b&&!prevB;
+            bool b=t.hand[1].buttons&2,back=(b&&!prevB)||(desktopOpen&&optical.back);
             bool toggle=(menuDown&&!prevMenu)||(wasInGame&&optical.back);
             prevB=b;prevMenu=menuDown;
             if(!wasInGame&&back)held=end.displayTime;
@@ -284,7 +367,16 @@ struct App{
                 }
                 env->DeleteLocalRef(meta);
             }
-            if(!playing||overlay)controls(t,end.displayTime,hud,!wasInGame&&!overlay&&(back||optical.back));
+            bool workspace=env->CallIntMethod(activity,desktopFrame,desktopValues,(jboolean)focus);
+            if(desktopOpen!=workspace){first=true;desktopOpen=workspace;}
+            bool stats=env->CallBooleanMethod(activity,showMonitor);
+            if(workspace){
+                float values[24];env->GetFloatArrayRegion(desktopValues,0,24,values);
+                memcpy(painter.deskMatrix,values,sizeof painter.deskMatrix);
+                desk(t,hud,values);
+            }else if(!playing||overlay)controls(t,end.displayTime,hud,!wasInGame&&!overlay&&(back||optical.back));
+            else if(stats)displayStats(hud);
+            showingStats=stats;
             if(env->ExceptionCheck()){env->ExceptionDescribe();throw 2;}
             for(int i=0;i<2;i++){
                 uint32_t index;XR(xrAcquireSwapchainImage(chain[i],nullptr,&index));

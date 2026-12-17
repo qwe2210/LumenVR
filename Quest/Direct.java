@@ -61,7 +61,7 @@ final class Direct {
                 public void onFailure(int n){
                     if(id!=generation)return;
                     if(five){create(id,false);return;}
-                    fail("无法建立直连组，请打开 Wi-Fi 后重试  ·  "+n);
+                    fail(Language.t("无法建立直连组，请打开 Wi-Fi 后重试  ·  ")+n);
                 }
             });
         }catch(RuntimeException e){Log.w("Lumen","P2P "+e.getClass().getSimpleName());fail("系统不允许创建网络，请检查附近设备权限");}

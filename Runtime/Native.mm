@@ -15,7 +15,8 @@ int main(){
         while(!encoder.failed&&transfer(28,&ok,1,true)&&transfer(28,&msg,sizeof msg,false)){
             @autoreleasepool {
                 if(msg.haptic){if(!encoder.vibrate(msg.buzz))break;continue;}
-                if(encoder.busy>=4)continue;
+                liveMbps=msg.rate;liveHz=msg.hz;
+                if(encoder.busy>=(liveHz.load()>72?4:3)){++encoder.dropped;continue;}
                 CVPixelBufferRef pb=nullptr;
                 if(CVPixelBufferPoolCreatePixelBuffer(nullptr,VTCompressionSessionGetPixelBufferPool(encoder.vt),&pb))break;
                 if(CVPixelBufferLockBaseAddress(pb,0)){CFRelease(pb);break;}

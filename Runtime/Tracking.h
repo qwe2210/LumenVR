@@ -23,6 +23,11 @@ static bool drainTracking(){
         if(received!=(extended?sizeof(Tracking14):sizeof(Tracking)))continue;
         current=partial.input;current.hand[0].buttons&=~spatialBit;
         Spatial next=extended?partial.space:Spatial{};
+        // Bytes 421 and 422 are populated by the host on the local socket only.
+        int rate=(next.flags>>8)&255,hz=(next.flags>>16)&255;
+        if(rate>=12&&rate<=100)liveMbps=rate;
+        if(hz==72||hz==80||hz==90||hz==120)liveHz=hz;
+        next.flags&=63;
         sanitize(next);
         if(haveSample&&extended){
             if(next.revision!=spatial.revision)roomEvents|=7;

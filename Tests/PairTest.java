@@ -27,6 +27,9 @@ public class PairTest extends StreamTest implements AutoCloseable {
             try{
                 String hello=readMsg();
                 if(!expect||!hello.contains("\"home\"")||!hello.contains("\"eyeHeight\":1920"))throw new AssertionError();
+                msg("{\"op\":\"desktop\"}");
+                if(!readMsg().contains("\"denied\":true"))throw new AssertionError("Desktop must be off on every connection");
+                msg("{\"op\":\"input\",\"key\":\"x\"}");
                 msg("{\"op\":\"ping\"}");if(!readMsg().contains("pong"))throw new AssertionError();
             }catch(EOFException|SocketException e){if(expect)throw e;}
         }

@@ -104,7 +104,8 @@ static GLuint program(const char *vs,const char *fs){
     GLint ok;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok)throw 2;return p;
 }
 struct Painter{
-    GLuint prog,screen,backdrop,scene,vbo,canvas,movie,depth,fbo;
+    GLuint prog,screen,backdrop,scene,vbo,canvas,movie,desktop,depth,fbo;
+    float deskMatrix[16]{};
     int count,w,h;
     void init(int width,int height){
         w=width;h=height;
@@ -121,11 +122,15 @@ void main(){
     gl_Position=vec4((2.*v.xy-z*(f.yw+f.xz))/(f.yw-f.xz),z*1.0006-.060018,z);
     tint=c;
 })",R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;in vec3 tint;out vec4 col;
+uniform samplerExternalOES workspace;
+uniform mat4 deskMatrix;
 uniform sampler2D panel;
 uniform float opacity, light;
 void main(){
-    if(tint.z<0.){col=texture(panel,tint.xy);if(col.a<.5)discard;}
+    if(tint.z < -1.5)col=texture(workspace,(deskMatrix*vec4(tint.x,1.-tint.y,0.,1.)).xy);
+    else if(tint.z<0.){col=texture(panel,tint.xy);if(col.a<.5)discard;}
     else col=vec4(tint,1.);
     col.rgb*=light;col.a*=opacity;
 })");
@@ -179,6 +184,11 @@ void main(){
             glTexParameteri(target,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(target,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
             glTexParameteri(target,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(target,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
         }
+        glGenTextures(1,&desktop);glBindTexture(GL_TEXTURE_EXTERNAL_OES,desktop);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
         Mesh m;m.room();count=m.data.size();
         glGenBuffers(1,&scene);glBindBuffer(GL_ARRAY_BUFFER,scene);
         glBufferData(GL_ARRAY_BUFFER,m.data.size()*sizeof(Vertex),m.data.data(),GL_STATIC_DRAW);
@@ -191,7 +201,8 @@ void main(){
         void *pixels=nullptr;
         if(!AndroidBitmap_lockPixels(e,bmp,&pixels)){
             glBindTexture(GL_TEXTURE_2D,canvas);
-            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1440,900,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+            AndroidBitmapInfo info{};AndroidBitmap_getInfo(e,bmp,&info);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,info.width,info.height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
             AndroidBitmap_unlockPixels(e,bmp);
         }
     }
@@ -223,16 +234,20 @@ void main(){
             }
             glDrawArrays(GL_TRIANGLES,0,3);
         }
-        if(!playing||background){
+        if(!playing||background||!hud.data.empty()){
             glEnable(GL_DEPTH_TEST);glUseProgram(prog);
             auto p=eye.pose;auto q=inv(p).orientation;auto f=eye.fov;
             glUniform4f(glGetUniformLocation(prog,"f"),tanf(f.angleLeft),tanf(f.angleRight),tanf(f.angleDown),tanf(f.angleUp));
             glUniform4f(glGetUniformLocation(prog,"q"),q.x,q.y,q.z,q.w);
             glUniform3f(glGetUniformLocation(prog,"origin"),p.position.x,p.position.y,p.position.z);
-            glBindTexture(GL_TEXTURE_2D,canvas);
+            glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_EXTERNAL_OES,desktop);
+            glUniform1i(glGetUniformLocation(prog,"workspace"),1);
+            glUniformMatrix4fv(glGetUniformLocation(prog,"deskMatrix"),1,false,deskMatrix);
+            glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,canvas);
             glUniform1f(glGetUniformLocation(prog,"opacity"),1.f);
             glUniform1f(glGetUniformLocation(prog,"light"),roomLight);
             if(!playing)draw(scene,count);
+            glClear(GL_DEPTH_BUFFER_BIT);
             if(fade!=0.f){
                 glEnable(GL_BLEND);
                 glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);

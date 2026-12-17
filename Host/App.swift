@@ -42,7 +42,6 @@ final class Control:ObservableObject {
     @Published var mode=0
     var lan:Bool{mode != 0}
     var direct:Bool{mode == 2}
-    @Published var folder:URL?
     @Published var games:[URL] = [] {didSet{UserDefaults.standard.set(games.map{$0.path},forKey:"allowedGames")}}
     @Published var section=0
     @Published var mbps=64.0 {didSet{UserDefaults.standard.set(mbps,forKey:"videoMbps")}}
@@ -59,6 +58,9 @@ final class Control:ObservableObject {
     @Published var current=""
     @Published var history=[Double]()
     init(){
+        let wanted=UserDefaults.standard.integer(forKey:"refresh")
+        if StreamPolicy.rates.contains(wanted){refresh=wanted}
+        adaptive=UserDefaults.standard.object(forKey:"adaptive") as? Bool ?? true
         let n=UserDefaults.standard.integer(forKey:"perEyePixels")
         eye=EyeProfile.profile(n).width
         let rate=UserDefaults.standard.double(forKey:"videoMbps")
@@ -71,7 +73,7 @@ final class Control:ObservableObject {
         let dir=exe.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         return dir.pathExtension=="app" ? dir:exe
     }
-    func resetMeter(){history=[];fps=0;actual=0;level=0;current="";audioStatus="等待串流"}
+    func resetMeter(){rate=0;budget=0;drops=0;latency=0;encode=0;history=[];fps=0;actual=0;level=0;current="";audioStatus="等待串流"}
 
     @Published var hub:Hub?
     @Published var addresses=[String]()
@@ -85,11 +87,33 @@ final class Control:ObservableObject {
     @Published var issue=""
     @Published var starting=false
     var generation=UUID()
-    func chooseFolder(){
-        let panel=NSOpenPanel()
-        panel.canChooseDirectories=true;panel.canChooseFiles=false
-        panel.prompt="只读共享";panel.message="只共享这个文件夹及其子目录。隐藏文件和符号链接不会显示。"
-        if panel.runModal() == .OK {folder=panel.url}
+    @Published var refresh=90 {didSet{UserDefaults.standard.set(refresh,forKey:"refresh")}}
+    @Published var adaptive=true {didSet{UserDefaults.standard.set(adaptive,forKey:"adaptive")}}
+    @Published var rate=0
+    @Published var budget=0
+    @Published var drops=0
+    @Published var latency=0.0
+    @Published var encode=0.0
+    @Published var access=DesktopAccess.off
+    @Published var sharing=false
+    @Published var quality=DesktopQuality.automatic
+    @Published var systemAudio=true
+    func grant(_ level:DesktopAccess) {
+        issue=""
+        if level != .off {
+            guard online else{return}
+            if !CGPreflightScreenCaptureAccess(){
+                _=CGRequestScreenCaptureAccess()
+                issue="请在系统设置中允许屏幕录制，重新打开 Lumen 后重试。"
+                return
+            }
+            if level == .control && !CGPreflightPostEventAccess(){
+                _=CGRequestPostEventAccess()
+                issue="请在系统设置的辅助功能中允许 Lumen，然后再开启控制。"
+                return
+            }
+        }
+        access=level;sharing=false;hub?.share(level,quality,systemAudio)
     }
     func chooseGame(){
         let panel=NSOpenPanel();panel.allowedContentTypes=[.applicationBundle,.unixExecutable]
@@ -120,16 +144,27 @@ final class Control:ObservableObject {
         guard hub==nil else{return}
         issue="";addresses=localAddresses()
         if lan&&addresses.isEmpty {issue="没有可用的局域网地址，请检查网络。";return}
-        let shared=folder.flatMap{Shelf($0)}
-        if folder != nil && shared==nil {issue="共享文件夹不可读，请重新选择。";return}
         let id=UUID();generation=id
         do{
-            let h=try Hub(lan:lan,direct:direct,shelf:shared,games:games,resources:Bundle.main.resourceURL!,mbps:Int(mbps),eye:eye,trace:trace,capture:capture){[weak self] msg,on in
+            let h=try Hub(lan:lan,direct:direct,games:games,resources:Bundle.main.resourceURL!,mbps:Int(mbps),eye:eye,trace:trace,capture:capture){[weak self] msg,on in
                 DispatchQueue.main.async {
                     guard let self,self.generation==id else{return}
                     self.online=on;self.status=msg
-                    if !on {self.editing=false;self.network="";self.saving=false}
+                    if !on {self.access = .off;self.sharing=false;self.editing=false;self.network="";self.saving=false}
                     if on{self.issue=""}
+                }
+            }
+            h.refresh=refresh;h.adaptive=adaptive
+            h.shared={ [weak self] access,active in
+                DispatchQueue.main.async{
+                    guard let self,self.generation==id else{return}
+                    self.access=access;self.sharing=active
+                }
+            }
+            h.telemetry={ [weak self] rate,budget,rtt,encode,drops in
+                DispatchQueue.main.async{
+                    guard let self,self.generation==id else{return}
+                    self.rate=rate;self.budget=budget;self.latency=rtt;self.encode=encode;self.drops=drops
                 }
             }
             h.confirm={ [weak self] request in
@@ -163,7 +198,7 @@ final class Control:ObservableObject {
         }catch{issue="端口 48732 正在使用，请先关闭其他 Lumen 主机。"}
     }
     func stop(){
-        resetMeter();generation=UUID();request=nil;network="";editing=false;saving=false;hub?.stop();hub=nil;online=false;issue="";starting=false;status="主机已就绪"
+        access = .off;sharing=false;resetMeter();generation=UUID();request=nil;network="";editing=false;saving=false;hub?.stop();hub=nil;online=false;issue="";starting=false;status="主机已就绪"
     }
 }
 
@@ -184,7 +219,7 @@ struct History:View {
             var line=Path()
             line.move(to:.init(x:0,y:h))
             for (i,v) in rates.enumerated(){
-                line.addLine(to:CGPoint(x:w*CGFloat(30-rates.count+i)/29,y:h*(1-min(1,v/80))))
+                line.addLine(to:CGPoint(x:w*CGFloat(30-rates.count+i)/29,y:h*(1-min(1,v/120))))
             }
             ctx.stroke(line,with:.color(.sea),lineWidth:2)
             line.addLine(to:.init(x:w,y:h));line.closeSubpath()
@@ -201,34 +236,68 @@ extension View {
 struct TitleOptions:View {
     @AppStorage private var xrOnly:Bool
     @AppStorage private var forceIntel:Bool
+    @AppStorage private var eye:Int
+    @AppStorage private var hz:Int
+    @AppStorage private var mbps:Int
+    @AppStorage private var trace:Int
+    @AppStorage private var adaptive:Int
     private let intel:Bool,arm:Bool
     init(_ url:URL){
+        _eye=AppStorage(wrappedValue:0,"game.eye."+url.path)
+        _hz=AppStorage(wrappedValue:0,"game.hz."+url.path)
+        _mbps=AppStorage(wrappedValue:0,"game.mbps."+url.path)
+        _trace=AppStorage(wrappedValue:0,"game.trace."+url.path)
+        _adaptive=AppStorage(wrappedValue:0,"game.adaptive."+url.path)
         _xrOnly=AppStorage(wrappedValue:false,"xrOnly."+url.path)
         _forceIntel=AppStorage(wrappedValue:false,"intel."+url.path)
         let cpu=CFBundleCopyExecutableArchitecturesForURL(url as CFURL) as? [NSNumber] ?? []
         intel=cpu.contains(NSNumber(value:CPU_TYPE_X86_64))
         arm=cpu.contains(NSNumber(value:CPU_TYPE_ARM64))
     }
+    func triState(_ selection:Binding<Int>)->some View {
+        Picker("",selection:selection){Text(L("跟随全局")).tag(0);Text(L("开启")).tag(1);Text(L("关闭")).tag(2)}.pickerStyle(.inline)
+    }
     var body:some View {
         Menu{
-            Section("运行时"){
-                Button{xrOnly=false}label:{Label("自动 · OpenXR / OpenVR",systemImage:xrOnly ? "circle":"checkmark.circle.fill")}
-                Button{xrOnly=true}label:{Label("仅 OpenXR",systemImage:xrOnly ? "checkmark.circle.fill":"circle")}
+            Menu(L("单眼分辨率")){
+                Picker(L("单眼分辨率"),selection:$eye){
+                    Text(L("跟随全局")).tag(0)
+                    ForEach(EyeProfile.all,id:\.width){Text($0.label).tag($0.width)}
+                }.pickerStyle(.inline)
             }
-            if intel && arm {Toggle("使用 Intel 版本",isOn:$forceIntel)}
+            Menu(L("刷新率")){
+                Picker(L("刷新率"),selection:$hz){
+                    Text(L("跟随全局")).tag(0)
+                    ForEach(StreamPolicy.rates,id:\.self){Text("\($0) Hz").tag($0)}
+                }.pickerStyle(.inline)
+            }
+            Menu(L("视频码率")){
+                Picker(L("视频码率"),selection:$mbps){
+                    Text(L("跟随全局")).tag(0)
+                    ForEach([12,20,32,48,64,80,100],id:\.self){Text("\($0) Mbps").tag($0)}
+                }.pickerStyle(.inline)
+            }
+            Menu(L("动态码率")){triState($adaptive)}
+            Menu(L("Metal 射线追踪")){triState($trace)}
+            Section(L("运行时")){
+                Button{xrOnly=false}label:{Label(L("自动 · OpenXR / OpenVR"),systemImage:xrOnly ? "circle":"checkmark.circle.fill")}
+                Button{xrOnly=true}label:{Label(L("仅 OpenXR"),systemImage:xrOnly ? "checkmark.circle.fill":"circle")}
+            }
+            if intel && arm {Toggle(L("使用 Intel 版本"),isOn:$forceIntel)}
         } label:{
-            Text((xrOnly ? "OpenXR":"自动")+" · "+(forceIntel||intel && !arm ? "Intel":arm ? (intel ? "通用":"ARM64"):"Mac"))
-        }.fixedSize().help("按应用保存，下一次启动生效。Apple 芯片运行 Intel 游戏需要 Rosetta。")
+            Text((xrOnly ? "OpenXR":L("自动"))+" · "+(forceIntel||intel && !arm ? "Intel":arm ? (intel ? L("通用"):"ARM64"):"Mac"))
+        }.fixedSize().help(L("按应用保存，下一次启动生效。Apple 芯片运行 Intel 游戏需要 Rosetta。"))
     }
 }
 struct Desk:View {
     @StateObject private var model=Control()
+    @AppStorage("language") var language="system"
     var live:Bool{model.hub != nil}
     var detail:String{
-        if model.online{return model.current.isEmpty ? "已进入头显房间，等待选择应用。":"正在运行   "+model.current}
-        if model.request != nil{return "有新头显请求直连。仅在你刚从头显发起连接时允许，允许后会记住这台头显。"}
-        if model.direct{return "在 Mac 上加入头显的 DIRECT 网络，启动主机后在头显点「进入串流房间」。"}
-        return model.lan ? "将两台设备连到同一网络，在头显选择这台主机并输入 6 位配对码。":"使用数据线连接 Quest，允许 USB 调试。启动后自动配对。"
+        if model.online{return model.current.isEmpty ? L("已进入头显房间，等待选择应用。"):L("正在运行   ")+model.current}
+        if model.request != nil{return L("有新头显请求直连。仅在你刚从头显发起连接时允许，允许后会记住这台头显。")}
+        if model.direct{return L("在 Mac 上加入头显的 DIRECT 网络，启动主机后在头显点「进入串流房间」。")}
+        return model.lan ? L("将两台设备连到同一网络，在头显选择这台主机并输入 6 位配对码。"):L("使用数据线连接 Quest，允许 USB 调试。启动后自动配对。")
     }
     var body:some View {
         VStack(spacing:16){
@@ -237,9 +306,9 @@ struct Desk:View {
                 Text("Lumen").font(.system(size:26,weight:.bold,design:.rounded))
                 Text("VR   /   STREAM").font(.system(size:11,weight:.semibold,design:.monospaced)).foregroundStyle(Color.mist)
                 Spacer()
-                ForEach(0..<3,id:\.self){section in
+                ForEach(0..<4,id:\.self){section in
                     Button{model.section=section}label:{
-                        Text(["串流总览","应用库","串流设置"][section]).font(.system(size:14,weight:.semibold))
+                        Text([L("串流总览"),L("应用库"),L("Mac 桌面"),L("串流设置")][section]).font(.system(size:14,weight:.semibold))
                             .padding(.horizontal,15).frame(height:34).foregroundStyle(section==model.section ? Color.sea:Color.mist)
                             .background(section==model.section ? Color.sea.opacity(0.1):.clear).clipShape(Capsule())
                     }.buttonStyle(.plain)
@@ -247,31 +316,35 @@ struct Desk:View {
             }.padding(.top,10)
             Divider()
             if model.section==0 {overview}
-            if model.section==1 {library}
-            if model.section==2 {settings}
+            if model.section==1 {library.id(language)}
+            if model.section==2 {desktopPage}
+            if model.section==3 {settings}
             Spacer(minLength:0)
             HStack(spacing:12){
+                if model.access != .off {
+                    Button(model.sharing ? L("停止桌面共享"):L("撤销桌面权限")){model.grant(.off)}.tint(.orange).buttonStyle(.borderedProminent)
+                }
                 if !model.issue.isEmpty{
-                    Text(model.issue).foregroundStyle(Color.orange).font(.callout).fixedSize(horizontal:false,vertical:true)
+                    Text(L(model.issue)).foregroundStyle(Color.orange).font(.callout).fixedSize(horizontal:false,vertical:true)
                 }else{
                     Image(systemName:"lock.shield").foregroundStyle(Color.sea)
-                    Text(live ? "配对连接使用 AES-GCM 加密":"仅共享选定的应用和文件夹").foregroundStyle(Color.mist)
+                    Text(live ? L("配对连接使用 AES-GCM 加密"):L("桌面共享默认关闭")).foregroundStyle(Color.mist)
                 }
                 Spacer()
                 if model.online && !model.current.isEmpty{
-                    Button("结束游戏串流"){model.hub?.command(nil)}.controlSize(.large)
+                    Button(L("结束游戏串流")){model.hub?.command(nil)}.controlSize(.large)
                 }
                 if live && !model.online && !model.direct {
-                    Button(model.starting ? "正在启动…":model.lan ? "USB 辅助配对":"重试 USB"){model.usb()}.disabled(model.starting).controlSize(.large)
+                    Button(model.starting ? L("正在启动…"):model.lan ? L("USB 辅助配对"):L("重试 USB")){model.usb()}.disabled(model.starting).controlSize(.large)
                 }
                 Button{if live{model.stop()}else{model.start()}}label:{
-                    Label(live ? "停止主机":model.direct ? "启动直连主机":model.lan ? "启动无线主机":"连接 Quest 3",systemImage:live ? "stop.fill":"play.fill")
+                    Label(live ? L("停止主机"):model.direct ? L("启动直连主机"):model.lan ? L("启动无线主机"):L("连接 Quest 3"),systemImage:live ? "stop.fill":"play.fill")
                         .font(.system(size:15,weight:.bold)).frame(width:176,height:46)
                         .background(live ? Color(rgb:0x28394c):Color.sea)
                         .foregroundStyle(live ? .white:Color.base).clipShape(RoundedRectangle(cornerRadius:13))
                 }.buttonStyle(.plain)
             }.frame(height:50)
-        }.padding(24).frame(width:820,height:620)
+        }.padding(24).frame(width:910,height:686)
         .background(LinearGradient(colors:[Color(rgb:0x111f2e),Color(rgb:0x0b121e)],startPoint:.topLeading,endPoint:.bottomTrailing))
         .preferredColorScheme(.dark).tint(.sea)
         .sheet(isPresented:$model.editing){NetworkEditor(model:model)}
@@ -285,7 +358,7 @@ struct Desk:View {
             HStack(spacing:10){
                 ForEach(0..<3,id:\.self){i in
                     Button {model.mode=i;model.issue=""} label:{
-                        Label(["USB 数据线","无线局域网","无线直连"][i],systemImage:["cable.connector","wifi","antenna.radiowaves.left.and.right"][i])
+                        Label([L("USB 数据线"),L("无线局域网"),L("无线直连")][i],systemImage:["cable.connector","wifi","antenna.radiowaves.left.and.right"][i])
                             .font(.system(size:14,weight:.semibold)).foregroundStyle(model.mode==i ? Color.sea:.mist)
                             .frame(maxWidth:.infinity).frame(height:42).background(model.mode==i ? Color.sea.opacity(0.1):Color.white.opacity(0.04))
                             .clipShape(RoundedRectangle(cornerRadius:11))
@@ -301,14 +374,14 @@ struct Desk:View {
                         Text("Meta Quest 3").font(.system(size:24,weight:.bold,design:.rounded))
                         Spacer()
                         Circle().fill(model.online ? Color.sea:live ? .orange:.mist).frame(width:7,height:7)
-                        Text(model.status).font(.callout)
+                        Text(L(model.status)).font(.callout)
                     }
                     Text(detail).foregroundStyle(Color.mist).lineLimit(1)
                     if let request=model.request {
                         HStack{
-                            Button("允许连接"){request.answer(true)}.buttonStyle(.borderedProminent)
-                            Button("拒绝"){request.answer(false)}
-                            Text("15 秒后自动拒绝").font(.caption).foregroundStyle(Color.mist)
+                            Button(L("允许连接")){request.answer(true)}.buttonStyle(.borderedProminent)
+                            Button(L("拒绝")){request.answer(false)}
+                            Text(L("15 秒后自动拒绝")).font(.caption).foregroundStyle(Color.mist)
                         }
                     }else if let h=model.hub,!model.online{
                         if h.mode == .lan {
@@ -316,42 +389,45 @@ struct Desk:View {
                             HStack{
                                 Text("Lumen "+h.beaconID+"   "+model.addresses.joined(separator:" / ")).foregroundStyle(Color.mist).lineLimit(1)
                                 Spacer()
-                                Text("配对码   "+String(code.prefix(3))+" "+String(code.suffix(3)))
+                                Text(L("配对码   ")+String(code.prefix(3))+" "+String(code.suffix(3)))
                                     .font(.system(size:18,weight:.bold,design:.monospaced)).foregroundStyle(Color.sea).textSelection(.enabled)
                             }
                         }else{
-                            Text(h.direct ? "Lumen "+h.beaconID+"   ·   已信任的头显可直接进入":"USB   ·   自动连接已授权的头显")
+                            Text(h.direct ? "Lumen "+h.beaconID+L("   ·   已信任的头显可直接进入"):L("USB   ·   自动连接已授权的头显"))
                                 .font(.callout).foregroundStyle(Color.sea)
                         }
                     }else{
-                        Text("VR    /    \(model.profile.codec)     ·     单眼 \(model.profile.dimensions)").font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(Color.sea)
+                        Text((englishUI ? "VR    /    \(model.profile.codec)     ·     Per eye \(model.profile.dimensions)" : "VR    /    \(model.profile.codec)     ·     单眼 \(model.profile.dimensions)")).font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(Color.sea)
                     }
                 }
             }.panel()
+            if !model.current.isEmpty {
+                Text(String(format:"RTT  %.1f ms      VT  %.1f ms      Δ  %d",model.latency,model.encode,model.drops)).font(.body.monospaced()).foregroundStyle(Color.mist)
+            }
             HStack(spacing:16){
                 VStack(alignment:.leading,spacing:12){
-                    HStack{Label("视频传输",systemImage:"chart.xyaxis.line").font(.headline);Spacer();Text("最近 30 秒").foregroundStyle(Color.mist)}
+                    HStack{Label(L("视频传输"),systemImage:"chart.xyaxis.line").font(.headline);Spacer();Text(L("最近 30 秒")).foregroundStyle(Color.mist)}
                     HStack(alignment:.lastTextBaseline,spacing:9){
                         metric(model.fps>0 ? String(model.fps):"—","FPS")
                         Spacer()
                         metric(model.fps>0 ? String(format:"%.1f",model.actual):"—","Mbps")
                     }
                     History(rates:model.history).frame(height:69)
-                    HStack{Text("目标 72 FPS");Spacer();Text("码率目标  \(Int(model.mbps)) Mbps")}.font(.caption).foregroundStyle(Color.mist)
+                    HStack{Text("\(model.rate==0 ? model.refresh:model.rate) Hz");Spacer();Text("\(model.budget==0 ? Int(model.mbps):model.budget) Mbps")}.font(.caption).foregroundStyle(Color.mist)
                 }.frame(maxWidth:.infinity).panel()
                 VStack(alignment:.leading,spacing:14){
                     HStack{
-                        Label("头显音频",systemImage:"waveform").font(.headline);Spacer()
-                        Toggle("声音",isOn:$model.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        Label(L("头显音频"),systemImage:"waveform").font(.headline);Spacer()
+                        Toggle(L("声音"),isOn:$model.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
-                    Text(model.enabled ? model.audioStatus:"已静音").foregroundStyle(Color.mist).frame(height:21)
+                    Text(model.enabled ? L(model.audioStatus):L("已静音")).foregroundStyle(Color.mist).frame(height:21)
                     HStack(spacing:4){
                         ForEach(0..<32,id:\.self){i in
                             Capsule().fill(model.enabled && Double(i)<model.level*32 ? Color.sea:.white.opacity(0.12)).frame(height:15)
                         }
                     }
                     HStack{Image(systemName:"speaker.wave.2");Slider(value:$model.volume,in:0...1);Text("\(Int(model.volume*100))%").monospacedDigit().frame(width:43)}.disabled(!model.enabled)
-                    Text("48 kHz   /   立体声   /   PCM 16 位").font(.caption).foregroundStyle(Color.mist)
+                    Text("48 kHz   /   Stereo   /   PCM 16-bit").font(.caption).foregroundStyle(Color.mist)
                 }.frame(maxWidth:.infinity,minHeight:172).panel()
             }
         }
@@ -362,12 +438,12 @@ struct Desk:View {
     var library:some View{
         VStack(alignment:.leading,spacing:14){
             HStack{
-                Text("VR 应用").font(.title2.bold());Spacer()
-                Button("添加应用…",action:model.chooseGame).controlSize(.large).disabled(live)
+                Text(L("VR 应用")).font(.title2.bold());Spacer()
+                Button(L("添加应用…"),action:model.chooseGame).controlSize(.large).disabled(live)
             }
-            Text(live ? "请先停止主机再修改应用列表。":"支持 Mac OpenXR 和 OpenVR（实验性）。Intel 游戏需要 Rosetta 或 Intel Mac。").foregroundStyle(Color.mist)
+            Text(live ? L("请先停止主机再修改应用列表。"):L("支持 Mac OpenXR 和 OpenVR（实验性）。Intel 游戏需要 Rosetta 或 Intel Mac。")).foregroundStyle(Color.mist)
             ScrollView{
-                if model.games.isEmpty{Text("尚未添加应用").foregroundStyle(Color.mist).padding(40)}
+                if model.games.isEmpty{Text(L("尚未添加应用")).foregroundStyle(Color.mist).padding(40)}
                 ForEach(model.games,id:\.self){url in
                     HStack(spacing:16){
                         let root=model.bundle(url)
@@ -377,59 +453,104 @@ struct Desk:View {
                             Text(root.path).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.mist)
                         }
                         Spacer()
-                        TitleOptions(url).disabled(!model.current.isEmpty)
-                        Button("开始串流"){if let i=model.games.firstIndex(of:url){model.hub?.command(String(i))}}.disabled(!model.online || !model.current.isEmpty)
-                        Button{model.games.removeAll{$0==url}}label:{Image(systemName:"minus.circle")}.disabled(live).help("从应用库移除")
+                        TitleOptions(url).disabled(live)
+                        Button(L("开始串流")){if let i=model.games.firstIndex(of:url){model.hub?.command(String(i))}}.disabled(!model.online || !model.current.isEmpty)
+                        Button{model.games.removeAll{$0==url}}label:{Image(systemName:"minus.circle")}.disabled(live).help(L("从应用库移除"))
                     }.panel()
                 }
-            }.frame(height:242)
-            HStack(spacing:14){
-                Image(systemName:"folder.badge.gearshape").font(.title).foregroundStyle(Color.sea)
-                VStack(alignment:.leading,spacing:5){Text("只读文件夹").font(.headline);Text(model.folder?.path ?? "未共享任何文件").foregroundStyle(Color.mist).lineLimit(1)}
+            }.frame(height:336)
+            Text(L("点击应用右侧的运行时菜单，单独设置分辨率、刷新率、码率和光追。")).foregroundStyle(Color.mist)
+        }
+    }
+    var desktopPage:some View{
+        VStack(alignment:.leading,spacing:18){
+            HStack{
+                Label(L("Mac 桌面"),systemImage:"display").font(.title2.bold())
                 Spacer()
-                if model.folder != nil{Button("移除"){model.folder=nil}.disabled(live)}
-                Button("选择文件夹…",action:model.chooseFolder).disabled(live)
-            }.panel()
+                Text(model.sharing ? L("正在共享主屏幕"):model.online ? L("头显已连接"):L("请先连接头显")).foregroundStyle(model.sharing ? Color.orange:.mist)
+            }
+            VStack(alignment:.leading,spacing:14){
+                Text(L("本次连接的共享权限")).font(.headline)
+                Picker("",selection:Binding(get:{model.access},set:{model.grant($0)})){
+                    Text(L("关闭")).tag(DesktopAccess.off)
+                    Text(L("仅查看")).tag(DesktopAccess.view)
+                    Text(L("允许控制")).tag(DesktopAccess.control)
+                }.labelsHidden().pickerStyle(.segmented).disabled(!model.online)
+                Text(L("仅对当前头显生效，断线自动关闭。允许控制后，头显可点击、拖动、滚动和输入文字。")).foregroundStyle(Color.mist)
+                Text(L("仅向可信设备开放。主屏幕上的通知和私人内容也会被看到。")).foregroundStyle(.orange)
+            }.frame(maxWidth:.infinity,alignment:.leading).panel()
+            VStack(alignment:.leading,spacing:14){
+                HStack{
+                    Text(L("桌面串流画质")).font(.headline)
+                    Spacer()
+                    Picker("",selection:$model.quality){
+                        ForEach(DesktopQuality.allCases,id:\.self){q in
+                            Text([L("自动"),"1080p","1440p","4K",L("原始分辨率")][q.rawValue]).tag(q)
+                        }
+                    }.frame(width:210)
+                }
+                Text(L("保持 Mac 显示设置、桌面布局和原始宽高比。更改后重新打开桌面生效。")).foregroundStyle(Color.mist)
+                Divider()
+                Toggle(L("共享桌面系统音频"),isOn:$model.systemAudio).toggleStyle(.switch)
+                Text(L("开启后将包括其他应用的声音。关闭桌面后恢复游戏音频。")).foregroundStyle(Color.mist)
+            }.frame(maxWidth:.infinity,alignment:.leading).panel()
+            .onChange(of:model.quality){_,_ in model.grant(model.access)}
+            .onChange(of:model.systemAudio){_,_ in model.grant(model.access)}
+            Text(L("在房间或游戏内 ☰ 菜单选择 Mac 桌面。")).foregroundStyle(Color.mist)
         }
     }
     var settings:some View{
         VStack(alignment:.leading,spacing:16){
-            Text("串流设置").font(.title2.bold())
+            HStack{
+                Text(L("串流设置")).font(.title2.bold())
+                Spacer()
+                Picker("Language",selection:$language){
+                    Text(L("系统语言")).tag("system");Text("English").tag("en");Text("简体中文").tag("zh")
+                }.frame(width:250)
+            }
             VStack(alignment:.leading,spacing:12){
                 HStack(spacing:16){
                     VStack(alignment:.leading,spacing:4){
-                        Label("单眼分辨率",systemImage:"rectangle.split.2x1").font(.headline)
-                        Text("双眼 \(String(model.eye*2)) × \(String(model.profile.height))   ·   \(model.profile.codec)")
+                        Label(L("单眼分辨率"),systemImage:"rectangle.split.2x1").font(.headline)
+                        Text((englishUI ? "Stereo \(String(model.eye*2)) × \(String(model.profile.height))   ·   \(model.profile.codec)" : "双眼 \(String(model.eye*2)) × \(String(model.profile.height))   ·   \(model.profile.codec)"))
                             .font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(Color.sea)
                     }
                     Spacer()
-                    Picker("单眼分辨率",selection:$model.eye){
+                    Picker(L("单眼分辨率"),selection:$model.eye){
                         ForEach(EyeProfile.all,id:\.width){p in
                             Text(p.label).tag(p.width)
                         }
                     }.labelsHidden().pickerStyle(.menu).controlSize(.large).frame(width:282)
-                    .accessibilityLabel("单眼分辨率")
+                    .accessibilityLabel(L("单眼分辨率"))
                 }
-                HStack{Label("视频码率",systemImage:"video");Slider(value:$model.mbps,in:12...100,step:2);Text("\(Int(model.mbps)) Mbps").monospacedDigit()}
+                HStack{Label(L("视频码率"),systemImage:"video");Slider(value:$model.mbps,in:12...100,step:2);Text("\(Int(model.mbps)) Mbps").monospacedDigit()}
                 Divider()
-                Toggle("在兼容游戏中启用 Metal 射线追踪",isOn:$model.trace)
-                Text("如果双眼帧率不稳定，可以关闭反射光追。").font(.callout).foregroundStyle(Color.mist)
+                HStack{
+                    Picker(L("刷新率"),selection:$model.refresh){
+                        ForEach(StreamPolicy.rates,id:\.self){hz in Text("\(hz) Hz"+(hz==120 ? " *":"")).tag(hz)}
+                    }.frame(width:200)
+                    Text(L("* 实验性，以头显实际刷新率为准")).font(.caption).foregroundStyle(Color.mist)
+                    Spacer()
+                    Toggle(L("动态码率"),isOn:$model.adaptive)
+                }
+                Toggle(L("在兼容游戏中启用 Metal 射线追踪"),isOn:$model.trace)
+
                 Divider()
-                Toggle("捕获外部游戏的声音",isOn:$model.capture)
-                Text("仅捕获所选进程，需要 macOS 14.2 及音频录制权限。支持直接输出 PCM 的游戏无需授权。").font(.callout).foregroundStyle(Color.mist)
+                Toggle(L("捕获外部游戏的声音"),isOn:$model.capture)
+                Text(L("仅捕获所选进程，需要 macOS 14.2 及音频录制权限。支持直接输出 PCM 的游戏无需授权。")).font(.callout).foregroundStyle(Color.mist)
             }.toggleStyle(.switch).disabled(live).frame(maxWidth:.infinity,alignment:.leading).panel()
             HStack{
                 VStack(alignment:.leading,spacing:6){
-                    Text("无线直连").font(.headline)
-                    Text(model.online ? "DIRECT-LM-"+model.network:"连接头显后，可修改网络名称和密码。").foregroundStyle(Color.mist)
+                    Text(L("无线直连")).font(.headline)
+                    Text(model.online ? "DIRECT-LM-"+model.network:L("连接头显后，可修改网络名称和密码。")).foregroundStyle(Color.mist)
                 }
                 Spacer()
                 if DirectTrust.remembered != nil && !live{
-                    Button("忘记直连头显"){DirectTrust.remembered=nil;model.status="已忘记直连头显"}.controlSize(.large)
+                    Button(L("忘记直连头显")){DirectTrust.remembered=nil;model.status="已忘记直连头显"}.controlSize(.large)
                 }
-                Button("直连设置…"){model.saveResult="";model.editing=true}.controlSize(.large).disabled(!model.online)
+                Button(L("直连设置…")){model.saveResult="";model.editing=true}.controlSize(.large).disabled(!model.online)
             }.panel()
-            Text(live ? "停止主机后可更改分辨率、码率和捕获选项。":"设置在下次启动主机时生效。").foregroundStyle(Color.mist)
+            Text(live ? L("停止主机后可更改分辨率、码率和捕获选项。"):L("设置在下次启动主机时生效。")).foregroundStyle(Color.mist)
         }
     }
 }
@@ -448,28 +569,28 @@ struct NetworkEditor:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:15){
-            Label("无线直连设置",systemImage:"antenna.radiowaves.left.and.right")
+            Label(L("无线直连设置"),systemImage:"antenna.radiowaves.left.and.right")
                 .font(.title2.bold()).foregroundStyle(Color.sea)
-            Text("写入当前配对的 Quest。下次开启无线直连时使用。").foregroundStyle(Color.mist)
-            Text("网络名称").font(.headline)
+            Text(L("写入当前配对的 Quest。下次开启无线直连时使用。")).foregroundStyle(Color.mist)
+            Text(L("网络名称")).font(.headline)
             HStack {
                 Text("DIRECT-LM-").font(.body.monospaced())
-                TextField("名称",text:$draft.name)
+                TextField(L("名称"),text:$draft.name)
             }
-            Text("名称后缀最多 22 字节，已用 \(draft.name.utf8.count) 字节。").font(.caption).foregroundStyle(Color.mist)
-            Text("直连 Wi-Fi 密码").font(.headline)
+            Text((englishUI ? "Suffix uses \(draft.name.utf8.count) of 22 bytes." : "名称后缀最多 22 字节，已用 \(draft.name.utf8.count) 字节。")).font(.caption).foregroundStyle(Color.mist)
+            Text(L("直连 Wi-Fi 密码")).font(.headline)
             HStack {
-                if draft.show {TextField("设置密码",text:$draft.password)}
-                else {SecureField("设置密码",text:$draft.password)}
+                if draft.show {TextField(L("设置密码"),text:$draft.password)}
+                else {SecureField(L("设置密码"),text:$draft.password)}
                 Button {draft.show.toggle()} label:{Image(systemName:draft.show ? "eye.slash":"eye")}
-                    .help("显示或隐藏密码")
+                    .help(L("显示或隐藏密码"))
             }
-            Text("请输入 8–63 个英文字符、数字或符号。请勿使用其他账号的密码。").font(.caption).foregroundStyle(Color.mist)
-            Text(model.saveResult).foregroundStyle(Color.sea).frame(minHeight:20)
+            Text(L("请输入 8–63 个英文字符、数字或符号。请勿使用其他账号的密码。")).font(.caption).foregroundStyle(Color.mist)
+            Text(L(model.saveResult)).foregroundStyle(Color.sea).frame(minHeight:20)
             HStack {
                 Spacer()
-                Button("关闭"){dismiss()}.keyboardShortcut(.cancelAction)
-                Button(model.saving ? "正在保存…":"保存到 Quest"){
+                Button(englishUI ? "Close":"关闭"){dismiss()}.keyboardShortcut(.cancelAction)
+                Button(model.saving ? L("正在保存…"):L("保存到 Quest")){
                     model.saveResult="";model.saving=true
                     model.hub?.configure(draft.name,draft.password)
                     draft.password=""
@@ -488,12 +609,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
 }
 @main struct Lumen:App {
+    @AppStorage("language") var language="system"
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body:some Scene {
         Window("Lumen VR",id:"main"){Desk()}.windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
             .commands {
                 CommandGroup(after: .appInfo) {
-                    Button("许可证与第三方声明…") {
+                    Button(L("许可证与第三方声明…")) {
                         if let resources = Bundle.main.resourceURL {
                             let folder = resources.appendingPathComponent("Licenses")
                             NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("THIRD_PARTY_NOTICES.md")])

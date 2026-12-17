@@ -93,8 +93,9 @@ final class Channel {
         return Data(SHA256.hash(data:rawKey)).base64EncodedString()
     }
     deinit {close(fd)}
-    func send(_ type:UInt8,_ data:Data) throws {
+    func send(_ type:UInt8,_ data:Data,allow:()->Bool={true}) throws {
         lock.lock(); defer {lock.unlock()}
+        guard allow() else{return}
         let iv=try AES.GCM.Nonce(data:raw(UInt32(1).bigEndian)+raw(tx.bigEndian))
         tx+=1
         let box=try AES.GCM.seal(Data([type])+data,using:key,nonce:iv)

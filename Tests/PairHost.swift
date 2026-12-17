@@ -5,7 +5,7 @@ import Foundation
     static func main()throws{
         let mode=CommandLine.arguments[1]
         var approvals=0
-        let hub=try Hub(lan:mode != "usb",direct:mode=="direct",shelf:nil,games:[],resources:URL(fileURLWithPath:".")){_,_ in}
+        let hub=try Hub(lan:mode != "usb",direct:mode=="direct",games:[],resources:URL(fileURLWithPath:".")){_,_ in}
         hub.confirm={request in
             guard let request else{return}
             approvals+=1

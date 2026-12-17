@@ -5,6 +5,7 @@
 #include <vector>
 #include <atomic>
 #include <mutex>
+#include <chrono>
 #include <algorithm>
 #include <sys/socket.h>
 
@@ -25,7 +26,13 @@ struct Encoder {
     std::atomic<int> busy{0};
     std::atomic<bool> failed{false};
     std::mutex writer;
-    int frame=0;
+    int frame=0,lastRate=0,lastHz=initialHz;
+    using Timer=std::chrono::steady_clock;
+    struct Meta {Capture capture;Timer::time_point started;};
+    std::atomic<uint32_t> dropped{0};
+    const bool report=getenv("LUMEN_STATS")&&atoi(getenv("LUMEN_STATS"))==1;
+    Timer::time_point previousReport{};
+    CMTime pts=CMTimeMake(0,7200);
     bool sendPacket(const uint8_t* bytes,size_t length){
         // VideoToolbox callbacks and game haptic calls share one byte stream.
         std::lock_guard<std::mutex> serial(writer);
@@ -56,9 +63,19 @@ struct Encoder {
     }
     static void callback(void *ctx,void *ref,OSStatus status,VTEncodeInfoFlags flags,CMSampleBufferRef s) {
         auto &self=*(Encoder*)ctx;
-        auto *meta=(Capture*)ref;
-        if(!status && s) self.transmit(*meta,s);
+        auto *meta=(Meta*)ref;
+        if(!status && s) {
+            auto now=Timer::now();
+            if(self.report && now-self.previousReport>=std::chrono::milliseconds(500)){
+                self.previousReport=now;
+                uint32_t us=uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(now-meta->started).count());
+                uint32_t sample[]={htonl(12),us,self.dropped.load(),uint32_t(liveMbps.load())};
+                self.sendPacket((uint8_t*)sample,sizeof sample);
+            }
+            self.transmit(meta->capture,s);
+        }
         else if(status) self.failed=true;
+        else ++self.dropped;
         delete meta;
         --self.busy;
     }
@@ -126,7 +143,9 @@ kernel void packEyes(texture2d<float,access::sample> src [[texture(0)]],
 #ifdef __x86_64__
         bool useLowLatency=false;
 #else
-        bool useLowLatency=!wideHEVC;
+        // On Apple silicon the AVC low-latency rate controller can report
+        // success but drop every 3840-wide frame at 90/120 Hz.
+        bool useLowLatency=!wideHEVC&&initialHz==72;
 #endif
         NSDictionary *spec=@{(id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl:@(useLowLatency),
                              (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
@@ -141,12 +160,12 @@ kernel void packEyes(texture2d<float,access::sample> src [[texture(0)]],
         if(wideHEVC)VTSessionSetProperty(vt,kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,kCFBooleanTrue);
         VTSessionSetProperty(vt,kVTCompressionPropertyKey_AllowFrameReordering,kCFBooleanFalse);
         VTSessionSetProperty(vt,kVTCompressionPropertyKey_AverageBitRate,(__bridge CFNumberRef)@(1000000*std::clamp(getenv("LUMEN_MBPS")?atoi(getenv("LUMEN_MBPS")):64,12,100)));
-        VTSessionSetProperty(vt,kVTCompressionPropertyKey_ExpectedFrameRate,(__bridge CFNumberRef)@72);
-        VTSessionSetProperty(vt,kVTCompressionPropertyKey_MaxKeyFrameInterval,(__bridge CFNumberRef)@36);
+        VTSessionSetProperty(vt,kVTCompressionPropertyKey_ExpectedFrameRate,(__bridge CFNumberRef)@(initialHz));
+        VTSessionSetProperty(vt,kVTCompressionPropertyKey_MaxKeyFrameInterval,(__bridge CFNumberRef)@(initialHz/2));
         return VTCompressionSessionPrepareToEncodeFrames(vt)==0;
     }
     bool encode(Capture cap,id<MTLTexture> __strong tex[2],XrRect2Di rect[2],const Scene* scene=nullptr){
-        if(busy>=4)return true;
+        if(busy>=(liveHz.load()>72?4:3)){++dropped;return true;}
         CVPixelBufferRef pb=nullptr;
 #ifdef __x86_64__
         if(bridge)pb=CVPixelBufferRetain(bridge->target);
@@ -184,8 +203,19 @@ kernel void packEyes(texture2d<float,access::sample> src [[texture(0)]],
     }
     bool compress(Capture cap,CVPixelBufferRef pb){
         ++busy;
-        auto *meta=new Capture(cap);
-        OSStatus e=VTCompressionSessionEncodeFrame(vt,pb,CMTimeMake(frame++,72),CMTimeMake(1,72),NULL,meta,NULL);
+        int rate=liveMbps.load(), hz=liveHz.load();
+        if(rate>=12&&rate<=100&&rate!=lastRate){
+            if(!VTSessionSetProperty(vt,kVTCompressionPropertyKey_AverageBitRate,(__bridge CFNumberRef)@(rate*1000000)))lastRate=rate;
+        }
+        if(hz!=lastHz){
+            VTSessionSetProperty(vt,kVTCompressionPropertyKey_ExpectedFrameRate,(__bridge CFNumberRef)@(hz));
+            VTSessionSetProperty(vt,kVTCompressionPropertyKey_MaxKeyFrameInterval,(__bridge CFNumberRef)@(hz/2));
+            lastHz=hz;
+        }
+        auto *meta=new Meta{cap,Timer::now()};
+        CMTime duration=CMTimeMake(1,hz);
+        OSStatus e=VTCompressionSessionEncodeFrame(vt,pb,pts,duration,NULL,meta,NULL);
+        ++frame;pts=CMTimeAdd(pts,duration);
         CFRelease(pb);
         if(e){delete meta;--busy;}
         return !e;

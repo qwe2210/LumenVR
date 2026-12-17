@@ -2,6 +2,12 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+## 1.7 preview · Unreleased
+
+- Add an optional Mac desktop in the room and game menu, with a curved virtual display, system audio, pointer control, a virtual keyboard and per-connection permissions. Retire folder sharing.
+- Add English and Simplified Chinese settings, negotiated refresh rates, bounded encoding queues, adaptive bitrate, authenticated game recovery, performance monitoring and per-game profiles.
+- 新增可调曲面桌面、桌面音频、控制与会话授权，移除文件浏览。新增中英文界面、高刷新率、编码队列优化、动态码率、游戏断线恢复、性能面板及逐应用设置。
+
 ## [v1.6.0](https://github.com/qwe2210/LumenVR/releases/tag/v1.6.0)
 
 - Compose up to 16 OpenXR layers on the Mac. Add flat and curved panels, per-eye visibility, texture subregions, transparency and color scale/bias.

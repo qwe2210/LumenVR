@@ -14,6 +14,13 @@ struct Tracking { Eye eye[2]; Hand hand[2]; };
 static_assert(sizeof(Tracking)==240);
 #if defined(__APPLE__)
 #include <cstdlib>
+#include <atomic>
+inline const int initialHz=[]{
+    auto str=std::getenv("LUMEN_HZ");int n=str?std::atoi(str):72;
+    return n==80||n==90||n==120?n:72;
+}();
+inline std::atomic<int> liveMbps{0};
+inline std::atomic<int> liveHz{initialHz};
 // Immutable per game process. Keep pose packets independent of the selected image size.
 inline const int W=[]{
     const char* raw=std::getenv("LUMEN_EYE_PX");

@@ -22,9 +22,14 @@ final class Game {
     var fd:Int32 {stream.fileDescriptor}
     let isDemo: Bool
     var done=false
+    let feed:Feed
+    var budget=Budget(64)
+    var hz=72,index=0,writeMS=0.0,encodeMS=0.0,drops=0
+    var monitoring=false,adaptive=true
     let sound:SoundLink?
-    init(_ exe:URL,_ manifest:URL,_ demo:Bool,sound:SoundLink?=nil,capture:Bool=false,mbps:Int=64,eye:Int=1920,trace:Bool=true) throws {
-        self.sound=sound
+    init(_ exe:URL,_ manifest:URL,_ demo:Bool,sound:SoundLink?=nil,capture:Bool=false,mbps:Int=64,eye:Int=1920,trace:Bool=true,hz:Int=72,monitoring:Bool=false,feed:Feed=Feed()) throws {
+        self.sound=sound;self.feed=feed
+        self.hz=hz;self.monitoring=monitoring;budget=Budget(mbps)
         isDemo=demo
         var fds=[Int32](repeating:0,count:2)
         guard socketpair(AF_UNIX,SOCK_STREAM,0,&fds)==0 else {throw Failure.unavailable}
@@ -50,6 +55,8 @@ final class Game {
         let profile=EyeProfile.profile(eye)
         process.environment?["LUMEN_EYE_PX"]=String(profile.width)
         process.environment?["LUMEN_EYE_HEIGHT"]=String(profile.height)
+        process.environment?["LUMEN_HZ"]=String(hz)
+        process.environment?["LUMEN_STATS"]=monitoring ? "1":"0"
         process.environment?["LUMEN_MBPS"]=String(mbps)
         process.environment?["LUMEN_TRACE"]=trace ? "1":"0"
         let audio=Pipe()
@@ -113,7 +120,62 @@ final class Hub {
         DirectTrust.remembered=fingerprint
     }
     let listener:Int32
-    let shelf:Shelf?
+    private var parked:Game?,owner:String?,expiry:UUID?
+    private let desktopEvents=DispatchQueue(label:"Lumen.desktop.events")
+    private var desktop:DesktopSession?,grant=DesktopAccess.off,quality=DesktopQuality.automatic,desktopAudio=true
+    private var liveGame:Game?
+    var refresh=90,adaptive=true
+    var shared:((DesktopAccess,Bool)->Void)?
+    var telemetry:((Int,Int,Double,Double,Int)->Void)?
+    func policy(_ url:URL)->StreamPolicy {StreamPolicy(url,eye:eye,cap:mbps,hz:refresh,trace:trace,adaptive:adaptive)}
+    func share(_ access:DesktopAccess,_ selected:DesktopQuality,_ audio:Bool) {
+        let (link,old)=state.withLock{()->(Channel?,DesktopSession?) in
+            let old=desktop;desktop=nil
+            liveGame?.feed.desktop(false)
+            grant=client==nil ? .off:access;quality=selected;desktopAudio=audio
+            old?.stop()
+            return (client,old)
+        }
+        guard let link else{return}
+        desktopEvents.async{[weak self] in
+            guard let self,self.state.withLock({self.client === link}) else{return}
+            if old != nil {try? link.reply(["op":"desktopClosed"])}
+            let current=self.state.withLock{self.grant}
+            try? link.reply(["op":"grant","access":current.rawValue])
+            self.state.withLock {
+                if self.client === link && self.desktop == nil && self.grant==current {self.shared?(current,false)}
+            }
+        }
+    }
+    private func closeDesktop(_ expected:DesktopSession?=nil,error:Bool=false){
+        let snapshot=state.withLock{()->(Channel?,DesktopAccess)? in
+            guard let old=desktop,expected==nil || old === expected else{return nil}
+            desktop=nil;old.stop();liveGame?.feed.desktop(false)
+            return (client,grant)
+        }
+        if let (link,access)=snapshot {
+            try? link?.reply(["op":"desktopClosed","error":error])
+            state.withLock {
+                if client === link && desktop==nil && grant==access {shared?(access,false)}
+            }
+        }
+    }
+    private func openDesktop(_ link:Channel) throws {
+        closeDesktop()
+        let session=state.withLock{()->DesktopSession? in
+            guard running,grant != .off,client === link else{return nil}
+            let s=DesktopSession(link,grant,quality,desktopAudio){[weak self] in
+                guard let self else{return 0}
+                return self.state.withLock{Float(self.volume)}
+            }
+            s.onFailure={ [weak self,weak s] in if let s {self?.closeDesktop(s,error:true)} }
+            desktop=s;liveGame?.feed.desktop(desktopAudio)
+            return s
+        }
+        guard let session else{try link.reply(["op":"desktopClosed","denied":true]);return}
+        state.withLock{if desktop === session {shared?(session.access,true)}}
+        session.start(mbps)
+    }
     let games:[URL]
     let mbps:Int,eye:Int,trace:Bool,capture:Bool
     private var volume=0.8
@@ -140,10 +202,10 @@ final class Hub {
     private weak var client:Channel?
     private var running=true
     private var peer:Int32 = -1
-    init(lan:Bool,direct:Bool=false,shelf:Shelf?,games:[URL],resources:URL,mbps:Int=64,eye:Int=1920,trace:Bool=true,capture:Bool=false,event:@escaping (String,Bool)->Void) throws {
+    init(lan:Bool,direct:Bool=false,games:[URL],resources:URL,mbps:Int=64,eye:Int=1920,trace:Bool=true,capture:Bool=false,event:@escaping (String,Bool)->Void) throws {
         mode=direct ? .direct:lan ? .lan:.usb
         secret=direct ? "":lan ? Hub.digits():randomBytes(32).map{String(format:"%02x",$0)}.joined()
-        self.lan=lan;self.direct=direct;self.event=event;self.shelf=shelf;self.games=games;self.mbps=mbps;self.eye=eye;self.trace=trace;self.capture=capture; self.resources=resources
+        self.lan=lan;self.direct=direct;self.event=event;self.games=games;self.mbps=mbps;self.eye=eye;self.trace=trace;self.capture=capture; self.resources=resources
         let sock=socket(AF_INET,SOCK_STREAM,0)
         guard sock>=0 else {throw Failure.unavailable}
         var one:Int32=1
@@ -163,7 +225,8 @@ final class Hub {
     func stop() {
         state.lock();defer{state.unlock()}
         guard running else{return}
-        running=false;pending?.answer(false)
+        running=false;pending?.answer(false);desktop?.stop();grant = .off
+        if let game=parked {parked=nil;DispatchQueue.global().async{game.stop()}}
         if peer>=0 {shutdown(peer,SHUT_RDWR)}
         shutdown(listener,SHUT_RDWR)
     }
@@ -196,6 +259,7 @@ final class Hub {
                 do {
                     let channel=try Channel(f,mode,pin)
                     let identity=try channel.headset()
+                    if state.withLock({parked != nil && owner != identity}) {throw Failure.invalid}
                     if direct {
                         guard let identity else{throw Failure.invalid}
                         try authorize(identity)
@@ -203,12 +267,12 @@ final class Hub {
                     guard state.withLock({if !running{return false};client=channel;return true}) else{throw Failure.link}
                     paired=true;failures=0
                     event("Quest 3 已连接",true)
-                    try interact(channel)
+                    try interact(channel,identity)
                 } catch {
                     if mode == .lan {
                         if !paired{failures+=1}
                         let limited=failures>=5
-                        if paired || limited {
+                        if (paired && state.withLock({parked==nil})) || limited {
                             state.withLock{secret=Hub.digits()}
                             if limited{blockedUntil=Date().addingTimeInterval(5)}
                             failures=0
@@ -233,11 +297,38 @@ final class Hub {
         if root.pathExtension=="app",let name=Bundle(url:root)?.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String{return name}
         return url.lastPathComponent
     }
-    func interact(_ channel:Channel) throws {
-        var active:Game?
-        defer {active?.stop();stats?("",0,0,0,"待机")}
-        var welcome:Message=["op":"home","name":Host.current().localizedName ?? "Mac","root":shelf?.name ?? ""]
+    private func detach(_ game:Game?,_ identity:String?){
+        let ticket=UUID()
+        let keep=state.withLock{()->Bool in
+            desktop?.stop();desktop=nil;grant = .off;liveGame=nil;client=nil
+            guard let game else{return false}
+            game.feed.attach(nil)
+            guard running,!game.done,game.monitoring,identity != nil else{return false}
+            parked=game;owner=identity;expiry=ticket;return true
+        }
+        shared?(.off,false)
+        guard keep else{game?.stop();stats?("",0,0,0,"待机");return}
+        DispatchQueue.global().asyncAfter(deadline:.now()+15){[weak self] in
+            guard let self else{return}
+            let stale=self.state.withLock{()->Game? in
+                guard self.expiry==ticket,let g=self.parked else{return nil}
+                self.parked=nil;self.owner=nil
+                if self.mode == .lan {self.secret=Hub.digits()}
+                return g
+            }
+            if let stale {stale.stop();self.stats?("",0,0,0,"待机");self.event("等待连接",false)}
+        }
+    }
+    func interact(_ channel:Channel,_ identity:String?) throws {
+        var active=state.withLock{()->Game? in
+            defer{parked=nil;owner=nil;expiry=nil}
+            return parked?.done==false && owner==identity ? parked:nil
+        }
+        defer {detach(active,identity)}
+        var welcome:Message=["op":"home","name":Host.current().localizedName ?? "Mac","root":"","desktop":true]
         welcome["games"]=games.map{title($0)}
+        welcome["profiles"]=games.map{policy($0).json}
+        if let game=active {welcome["resume"]=game.index}
         welcome["mbps"]=mbps
         welcome["tracking"]=2
         let profile=EyeProfile.profile(eye)
@@ -246,6 +337,7 @@ final class Hub {
         welcome["codec"]=profile.hevc ? "hevc":"avc"
         welcome["sound"]=capture || games.contains{pcmEnabled($0)}
         try channel.reply(welcome)
+        state.withLock{liveGame=active;active?.feed.attach(channel)}
         while true {
             let (kind,data)=try channel.read()
             if let game=active,state.withLock({game.done}) {game.stop();active=nil}
@@ -255,6 +347,10 @@ final class Hub {
                     var sample=data
                     // Bit 31 of the left button mask frames local IPC only.
                     sample[163] = (sample[163] & 127) | (data.count==432 ? 128:0)
+                    if sample.count==432 {
+                        sample[420] &= 63
+                        sample[421]=UInt8(game.budget.target);sample[422]=UInt8(game.hz);sample[423]=0
+                    }
                     do {try output(game.fd,sample)} catch {game.stop();active=nil}
                 }
                 continue
@@ -265,21 +361,34 @@ final class Hub {
                 let name=msg["name"] as? String ?? ""
                 report?(String(name.prefix(22)),op=="saved" ? msg["error"] as? String : nil)
             case "ping": try channel.reply(["op":"pong"])
-            case "list","preview":
-                guard let shelf,let path=msg["path"] as? [String] else {
-                    try channel.reply(["op":"error","text":"请先在 Mac 上选择共享文件夹"]);continue
-                }
-                do {try channel.reply(shelf.read(path,list:op=="list",offset:msg["offset"] as? Int ?? 0))}
-                catch {try channel.reply(["op":"error","text":"无法读取，请检查文件或权限"])}
+            case "desktop":try openDesktop(channel)
+            case "closeDesktop":closeDesktop()
+            case "input":state.withLock{desktop}?.input(msg)
+            case "feedback":
+                guard let game=active,game.monitoring else{continue}
+                let rtt=min(2000,max(0,msg["rtt"] as? Double ?? 0))
+                let late=max(0,msg["late"] as? Int ?? 0)
+                let hz=msg["hz"] as? Int ?? 0
+                if StreamPolicy.rates.contains(hz){game.hz=hz}
+                let values=state.withLock{(game.writeMS,game.encodeMS,game.drops)}
+                if game.adaptive {game.budget.update(writeMS:values.0,rtt:rtt,late:late,hz:game.hz)}
+                telemetry?(game.hz,game.budget.target,rtt,values.1,values.2)
+                try channel.reply(["op":"quality","sent":msg["sent"] as? Int ?? 0,"write":values.0,"encode":values.1,"drops":values.2,"target":game.budget.target])
             case "play":
                 guard active==nil else {continue}
                 guard let id=Int(msg["game"] as? String ?? ""),games.indices.contains(id) else{
                     try channel.reply(["op":"error","text":"请在 Mac 游戏库里添加游戏并重新连接"]);continue
                 }
                 let binary=games[id],demo=pcmEnabled(binary),name=title(binary)
+                let profile=policy(binary)
+                let negotiated=msg["hz"] as? Int ?? 0
+                let hz=StreamPolicy.rates.contains(negotiated) ? negotiated:72
+                let metrics=msg["v"] as? Int==17
+                closeDesktop()
+                let sink=Feed()
                 do {
-                    let sound:SoundLink? = demo || capture ? SoundLink{[weak self,weak channel] data in
-                        guard let self,let channel else{return}
+                    let sound:SoundLink? = demo || capture ? SoundLink{[weak self] data in
+                        guard let self else{return}
                         let scale=self.state.withLock{Float(self.volume)}
                         if scale<=0{return}
                         var pcm=data
@@ -287,9 +396,11 @@ final class Hub {
                             let samples=raw.bindMemory(to:Int16.self)
                             for i in samples.indices{samples[i]=Int16(Float(samples[i])*scale)}
                         }
-                        try channel.send(4,pcm)
+                        sink.send(4,pcm)
                     } : nil
-                    let game=try Game(binary,resources.appendingPathComponent("runtime.json"),demo,sound:sound,capture:capture,mbps:mbps,eye:eye,trace:trace)
+                    let game=try Game(binary,resources.appendingPathComponent("runtime.json"),demo,sound:sound,capture:capture,mbps:profile.cap,eye:profile.eye,trace:profile.trace,hz:hz,monitoring:metrics,feed:sink)
+                    game.index=id;game.adaptive=profile.adaptive
+                    state.withLock{liveGame=game;sink.attach(channel)}
                     stats?(name,0,0,0,"正在启动")
                     active=game
                     try channel.reply(["op":"starting"])
@@ -298,13 +409,28 @@ final class Hub {
                         do {
                             while true {
                                 let length=try number(game.fd)
+                                if length==12 && metrics {
+                                    let data=try receive(game.fd,length)
+                                    data.withUnsafeBytes{ (p:UnsafeRawBufferPointer) in
+                                        state.withLock{
+                                            game.encodeMS=Double(p.loadUnaligned(as:UInt32.self))/1000
+                                            game.drops=Int(p.loadUnaligned(fromByteOffset:4,as:UInt32.self))
+                                        }
+                                    }
+                                    continue
+                                }
                                 if length == 16 {
                                     let pulse=try receive(game.fd,length)
-                                    if state.withLock({!game.done}) {try channel.send(5,pulse)}
+                                    if state.withLock({!game.done}) {game.feed.send(5,pulse)}
                                     continue
                                 }
                                 guard (89...4_194_304).contains(length) else {throw Failure.invalid}
-                                try channel.send(3,receive(game.fd,length))
+                                let frame=try receive(game.fd,length)
+                                guard game.feed.channel() != nil else{continue}
+                                let start=ProcessInfo.processInfo.systemUptime
+                                game.feed.send(3,frame)
+                                let ms=(ProcessInfo.processInfo.systemUptime-start)*1000
+                                state.withLock{game.writeMS=0.85*game.writeMS+0.15*ms}
                                 receivedFrame=true;count+=1;bytes+=length-88
                                 if Date().timeIntervalSince(last)>1 {
                                     let rate=Int((Double(count)/Date().timeIntervalSince(last)).rounded())
@@ -318,15 +444,17 @@ final class Hub {
                         } catch {
                             game.sound?.stop()
                             state.withLock{game.done=true}
-                            try? channel.reply(["op":"ended"])
-                            if state.withLock({client === channel}) {
+                            if let current=game.feed.channel(),state.withLock({client === current && liveGame === game}) {
+                                let panel=state.withLock{liveGame === game ? desktop:nil}
+                                if let panel {closeDesktop(panel)}
+                                try? current.reply(["op":"ended"])
                                 stats?("",0,0,0,"待机")
                                 event(!receivedFrame ? "游戏启动后没有画面 · 请重试":"Quest 3 已连接",true)
                             }
                         }
                     }
                 } catch {try channel.reply(["op":"error","text":"启动失败，请在 Mac 上检查游戏"])}
-            case "stop": active?.stop()
+            case "stop": closeDesktop();active?.stop()
             default: throw Failure.invalid
             }
         }
