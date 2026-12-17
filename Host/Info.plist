@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Lumen</string>
+<key>NSHumanReadableCopyright</key><string>Copyright 2026 qwe2210</string>
+<key>CFBundleExecutable</key><string>Lumen</string>
+<key>CFBundleIdentifier</key><string>studio.lumen.host</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.6.0</string>
+<key>CFBundleVersion</key><string>21</string>
+<key>CFBundleIconFile</key><string>Lumen</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSAudioCaptureUsageDescription</key><string>只捕获从游戏库启动的 VR 游戏进程声音，发送到已配对的头显。</string>
+<key>NSLocalNetworkUsageDescription</key><string>与同一局域网内的 Quest 3 传输加密的双眼画面、追踪数据和你选择的文件。</string>
+</dict></plist>

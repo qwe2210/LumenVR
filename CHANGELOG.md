@@ -1,0 +1,22 @@
+# Lumen VR changelog
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+## [v1.6.0](https://github.com/qwe2210/LumenVR/releases/tag/v1.6.0)
+
+- Compose up to 16 OpenXR layers on the Mac. Add flat and curved panels, per-eye visibility, texture subregions, transparency and color scale/bias.
+- Support selected OpenXR 1.1 calls, batch space location and menu focus changes. Add in-process OpenVR overlays with device-relative transforms, sorting and ray intersections.
+- Add independent calibration clients and decoded-frame tests. Include offline notices, portable build scripts and separate development signing. Public package versions are 1.6.0, build 21.
+- 新增多图层合成、平面和曲面、部分 OpenXR 1.1 接口、OpenVR 进程内面板、焦点通知和校验程序。两端附带离线许可。正式包构建号为 21。
+
+## Earlier development builds · 早期开发版本
+
+These milestones describe local development builds. Only v1.6.0 is tagged here.
+
+| Series | Highlights | 主要变化 |
+|---|---|---|
+| 1.5 | Universal Mac runtime, Intel launch preference and experimental general OpenVR support. | 双架构运行时、按应用选择 Intel 版本、实验性通用 OpenVR 兼容层。 |
+| 1.4 – 1.4.1 | Stage and floor spaces, velocities, haptics, seated mode and a compact headset settings page. | 活动区、地面高度、追踪速度、震动、坐姿模式和头显设置页。 |
+| 1.3 – 1.3.1 | Vulkan and CGL paths, asymmetric stereo calibration and the local in-game menu with fades. | 扩展 Vulkan 和 CGL，校正双眼视场，加入带渐变的游戏内菜单。 |
+| 1.2 – 1.2.1 | Hand gestures, headset resolution presets, automatic USB and direct pairing, six-digit LAN codes. | 手势、机型画质预设、USB 和直连免输验证码、局域网六位码。 |
+| 1.1 and earlier | Mac-to-Quest stereo streaming, local room, application library, read-only previews, audio and configurable direct Wi-Fi. | 双眼串流、虚拟房间、应用库、只读文件预览、音频和可配置的无线直连。 |

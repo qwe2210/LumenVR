@@ -1,0 +1,18 @@
+LumenVR (Lumen VR)
+Copyright 2026 qwe2210
+
+Author: qwe2210
+Homepage: https://github.com/qwe2210/LumenVR
+Support: https://github.com/qwe2210/LumenVR/issues
+
+The original LumenVR software, including the Mac host, runtimes and
+Quest client, is licensed under the Apache License, Version 2.0.
+See LICENSE for the complete terms.
+
+Third-party materials remain under their respective licenses. See
+THIRD_PARTY_NOTICES.md, Licenses/ATTRIBUTIONS.txt and the accompanying license
+texts. Upstream copyright and attribution notices are retained.
+
+For the Mac app, LumenVR changes the library path in MoltenVK_icd.json
+from ./libMoltenVK.dylib to ../Frameworks/libMoltenVK.dylib and locally
+signs the bundled MoltenVK dynamic library.

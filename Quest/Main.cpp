@@ -1,0 +1,319 @@
+#include <jni.h>
+#include <android/log.h>
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <atomic>
+#include <unistd.h>
+#include <cstring>
+#define XR_USE_PLATFORM_ANDROID
+#define XR_USE_GRAPHICS_API_OPENGL_ES
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO,"Lumen",__VA_ARGS__)
+#define XR(x) do { XrResult result_=(x);if(XR_FAILED(result_)){LOG("%s failed %d @%d",#x,result_,__LINE__);throw 1;} }while(0)
+#include "Room.h"
+#include "Hands.h"
+#include "Spatial.h"
+static std::atomic<int> targetSize{(1920<<16)|1920};
+extern "C" JNIEXPORT void JNICALL Java_studio_lumen_bridge_Lumen_dimensions(JNIEnv*,jobject,jint w,jint h){
+    if(w>0&&w<=2064&&h>0&&h<=2208)targetSize.store((w<<16)|h);
+}
+
+static std::atomic<int> life{0};
+struct App{
+    JNIEnv* env; jobject activity;
+    XrInstance instance{}; XrSession session{};XrSystemId system{};XrSpace local{};
+    XrActionSet actions{};XrPath hands[2]{};
+    XrAction aim,grip,trigger,squeeze,stick,primary,second,thumb,menuButton,haptic;
+    XrSpace pointers[2]{},grips[2]{};
+    XrSwapchain chain[2]{};
+    std::vector<XrSwapchainImageOpenGLESKHR> buffers[2];
+    EGLDisplay display{};EGLConfig config{};EGLContext context{};EGLSurface surface{};
+    int width,height;
+    bool running=false,focus=false,ended=false,first=true,prevClick[2]{},prevB=false;
+    int64_t held=0; Pose panel=zeroPose;
+    Hands optical;
+    SpatialTracking spatial;
+    bool streaming=false,overlay=false,menuDown=false,prevMenu=false,ending=false;
+    XrTime roomFadeStart=0;
+    Painter painter;
+    Eye latched[2]; float matrix[16]={};
+    jmethodID tick,ui,clean,menuOpacity,posture;
+    jbyteArray packet;jfloatArray transform;
+    XrPath path(const char *s){XrPath p;XR(xrStringToPath(instance,s,&p));return p;}
+    void inputs(){
+        hands[0]=path("/user/hand/left");hands[1]=path("/user/hand/right");
+        XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
+        strcpy(set.actionSetName,"lumen");strcpy(set.localizedActionSetName,"Lumen");
+        XR(xrCreateActionSet(instance,&set,&actions));
+        std::vector<XrActionSuggestedBinding> bindings;
+        auto create=[&](XrAction& a,XrActionType type,const char *name,const char *left,const char *right=nullptr,int sides=2){
+            XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
+            strcpy(info.actionName,name);strcpy(info.localizedActionName,name);
+            info.countSubactionPaths=sides;info.subactionPaths=hands;info.actionType=type;
+            XR(xrCreateAction(actions,&info,&a));
+            char s[120];
+            for(int i=0;i<sides;i++){
+                snprintf(s,sizeof s,"/user/hand/%s/%s/%s",i?"right":"left",type==XR_ACTION_TYPE_VIBRATION_OUTPUT?"output":"input",i&&right?right:left);
+                bindings.push_back({a,path(s)});
+            }
+        };
+        create(haptic,XR_ACTION_TYPE_VIBRATION_OUTPUT,"rumble","haptic");
+        create(aim,XR_ACTION_TYPE_POSE_INPUT,"aim","aim/pose");
+        create(grip,XR_ACTION_TYPE_POSE_INPUT,"grip","grip/pose");
+        create(trigger,XR_ACTION_TYPE_FLOAT_INPUT,"trigger","trigger/value");
+        create(squeeze,XR_ACTION_TYPE_FLOAT_INPUT,"squeeze","squeeze/value");
+        create(stick,XR_ACTION_TYPE_VECTOR2F_INPUT,"stick","thumbstick");
+        create(primary,XR_ACTION_TYPE_BOOLEAN_INPUT,"primary","x/click","a/click");
+        create(second,XR_ACTION_TYPE_BOOLEAN_INPUT,"secondary","y/click","b/click");
+        create(thumb,XR_ACTION_TYPE_BOOLEAN_INPUT,"thumb","thumbstick/click");
+        // Oculus Touch exposes menu/click only on the left controller.
+        create(menuButton,XR_ACTION_TYPE_BOOLEAN_INPUT,"menu","menu/click",nullptr,1);
+        XrInteractionProfileSuggestedBinding sug{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        sug.interactionProfile=path("/interaction_profiles/oculus/touch_controller");
+        sug.countSuggestedBindings=bindings.size();sug.suggestedBindings=bindings.data();
+        XR(xrSuggestInteractionProfileBindings(instance,&sug));
+        for(int i=0;i<2;i++){
+            XrActionSpaceCreateInfo s{XR_TYPE_ACTION_SPACE_CREATE_INFO};s.subactionPath=hands[i];s.poseInActionSpace=zeroPose;
+            s.action=aim;XR(xrCreateActionSpace(session,&s,&pointers[i]));
+            s.action=grip;XR(xrCreateActionSpace(session,&s,&grips[i]));
+        }
+        XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        attach.countActionSets=1;attach.actionSets=&actions;
+        XR(xrAttachSessionActionSets(session,&attach));
+    }
+    void readHands(Tracking& t,Spatial& m,XrTime time){
+        menuDown=false;
+        if(!focus)return;
+        XrActiveActionSet active{actions,XR_NULL_PATH};
+        XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
+        XR(xrSyncActions(session,&sync));
+        for(int i=0;i<2;i++){
+            auto &h=t.hand[i];
+            XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.subactionPath=hands[i];
+            auto button=[&](XrAction a){get.action=a;XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};xrGetActionStateBoolean(session,&get,&b);return b.isActive&&b.currentState;};
+            if(!i)menuDown=button(menuButton);
+            auto value=[&](XrAction a){get.action=a;XrActionStateFloat f{XR_TYPE_ACTION_STATE_FLOAT};xrGetActionStateFloat(session,&get,&f);return f.currentState;};
+            h.buttons=button(primary)|button(second)<<1|button(thumb)<<2;
+            h.trigger=value(trigger);h.squeeze=value(squeeze);
+            XrActionStateVector2f v{XR_TYPE_ACTION_STATE_VECTOR2F};get.action=stick;xrGetActionStateVector2f(session,&get,&v);
+            h.x=v.currentState.x;h.y=v.currentState.y;
+            if(spatial.locate(pointers[i],local,time,h.aim,m.aim[i]))h.buttons|=8;
+            if(spatial.locate(grips[i],local,time,h.grip,m.grip[i]))h.buttons|=16;
+        }
+    }
+    void init(){
+        JavaVM* vm;env->GetJavaVM(&vm);
+        PFN_xrInitializeLoaderKHR loader=nullptr;
+        XR(xrGetInstanceProcAddr(nullptr,"xrInitializeLoaderKHR",(PFN_xrVoidFunction*)&loader));
+        XrLoaderInitInfoAndroidKHR android{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};android.applicationVM=vm;android.applicationContext=activity;
+        XR(loader((XrLoaderInitInfoBaseHeaderKHR*)&android));
+        XrInstanceCreateInfoAndroidKHR platform{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+        platform.applicationVM=vm;platform.applicationActivity=activity;
+        std::vector<const char*> extensions={XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
+        optical.extensions(extensions);spatial.extensions(extensions);
+        XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&platform;ci.enabledExtensionCount=uint32_t(extensions.size());ci.enabledExtensionNames=extensions.data();
+        strcpy(ci.applicationInfo.applicationName,"Lumen");ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,34);
+        auto created=xrCreateInstance(&ci,&instance);
+        if(XR_FAILED(created)&&extensions.size()>2){
+            LOG("Optional hand extensions rejected %d, retry Touch",created);
+            optical.available=spatial.extFloor=false;ci.enabledExtensionCount=2;
+            XR(xrCreateInstance(&ci,&instance));
+        }else XR(created);
+        XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO};sg.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+        XR(xrGetSystem(instance,&sg,&system));
+        PFN_xrGetOpenGLESGraphicsRequirementsKHR req;
+        XR(xrGetInstanceProcAddr(instance,"xrGetOpenGLESGraphicsRequirementsKHR",(PFN_xrVoidFunction*)&req));
+        XrGraphicsRequirementsOpenGLESKHR caps{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
+        XR(req(instance,system,&caps));
+        display=eglGetDisplay(EGL_DEFAULT_DISPLAY);eglInitialize(display,nullptr,nullptr);
+        EGLint attrs[]={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_NONE};
+        EGLint n=0;if(!eglChooseConfig(display,attrs,&config,1,&n)||!n)throw 1;
+        EGLint attr[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
+        context=eglCreateContext(display,config,EGL_NO_CONTEXT,attr);
+        EGLint pbuf[]={EGL_WIDTH,16,EGL_HEIGHT,16,EGL_NONE};
+        surface=eglCreatePbufferSurface(display,config,pbuf);
+        if(!eglMakeCurrent(display,surface,surface,context))throw 1;
+        XrGraphicsBindingOpenGLESAndroidKHR bind{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
+        bind.display=display;bind.config=config;bind.context=context;
+        XrSessionCreateInfo sessionInfo{XR_TYPE_SESSION_CREATE_INFO};sessionInfo.next=&bind;sessionInfo.systemId=system;
+        XR(xrCreateSession(instance,&sessionInfo,&session));
+        XrReferenceSpaceCreateInfo sp{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+        sp.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;sp.poseInReferenceSpace=zeroPose;
+        XR(xrCreateReferenceSpace(session,&sp,&local));inputs();spatial.init(session);optical.init(instance,system,session);
+        uint32_t count=0;
+        XrViewConfigurationView views[2]={{XR_TYPE_VIEW_CONFIGURATION_VIEW},{XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+        XR(xrEnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views));
+        width=std::min({2064u,views[0].maxImageRectWidth,views[1].maxImageRectWidth});
+        height=std::min({2208u,views[0].maxImageRectHeight,views[1].maxImageRectHeight});
+        XR(xrEnumerateSwapchainFormats(session,0,&count,nullptr));std::vector<int64_t> formats(count);
+        XR(xrEnumerateSwapchainFormats(session,count,&count,formats.data()));
+        int64_t format=GL_SRGB8_ALPHA8;
+        for(auto f:formats)if(f==GL_RGBA8)format=f;
+        for(int i=0;i<2;i++){
+            XrSwapchainCreateInfo sc{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+            sc.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+            sc.format=format;sc.sampleCount=sc.faceCount=sc.arraySize=sc.mipCount=1;sc.width=width;sc.height=height;
+            XR(xrCreateSwapchain(session,&sc,&chain[i]));
+            XR(xrEnumerateSwapchainImages(chain[i],0,&count,nullptr));
+            buffers[i].resize(count,{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+            XR(xrEnumerateSwapchainImages(chain[i],count,&count,(XrSwapchainImageBaseHeader*)buffers[i].data()));
+        }
+        painter.init(width,height);
+        auto cls=env->GetObjectClass(activity);
+        env->CallVoidMethod(activity,env->GetMethodID(cls,"init","(I)V"),(jint)painter.movie);
+        clean=env->GetMethodID(cls,"clean","()V");
+        ui=env->GetMethodID(cls,"panel","(IIZZZ)Landroid/graphics/Bitmap;");
+        tick=env->GetMethodID(cls,"tick","([BZZ[F)[B");
+        menuOpacity=env->GetMethodID(cls,"menuOpacity","()F");
+        posture=env->GetMethodID(cls,"posture","()I");
+        packet=env->NewByteArray(1+sizeof(Tracking14));transform=env->NewFloatArray(16);
+        LOG("Room ready %dx%d format=%lld",width,height,(long long)format);
+    }
+    void events(){
+        for(;;){
+            XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+            if(xrPollEvent(instance,&event)!=XR_SUCCESS)return;
+            if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){ended=true;return;}
+            if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
+                first=true;spatial.changedAt=std::max<XrTime>(1,((XrEventDataReferenceSpaceChangePending*)&event)->changeTime);
+            }
+            if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
+            auto s=((XrEventDataSessionStateChanged*)&event)->state;
+            LOG("XR state %d",s);focus=s==XR_SESSION_STATE_FOCUSED;
+            if(!focus&&running)spatial.rumble(session,haptic,hands,false,optical.shown);
+            if(s==XR_SESSION_STATE_READY){
+                XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+                XR(xrBeginSession(session,&begin));running=true;first=true;
+            }
+            if(s==XR_SESSION_STATE_STOPPING){running=false;XR(xrEndSession(session));}
+            if(s==XR_SESSION_STATE_EXITING||s==XR_SESSION_STATE_LOSS_PENDING)ended=true;
+        }
+    }
+    void controls(Tracking& tr,XrTime now,Mesh& hud,bool back){
+        Pose head=tr.eye[0].pose;head.position=(head.position+tr.eye[1].pose.position)*.5;
+        if(first||(held && now-held>700000000)){
+            first=false;V look=rot(head.orientation,{0,0,-1});float a=atan2f(-look.x,-look.z)*.5f;
+            panel.orientation={0,sinf(a),0,cosf(a)};
+            panel.position=head.position+rot(panel.orientation,overlay?V{0,-.06f,-1.42f}:V{0,-.09f,-1.68f});
+            if(held)held=now+10000000000LL;
+        }
+        auto point=[&](V a){return panel.position+rot(panel.orientation,a);};
+        float w=overlay?.76f:1.02f,h=w*.625f;
+        Vertex a={point({-w,h,0}),{0,0,-1}},b={point({w,h,0}),{1,0,-1}},c={point({w,-h,0}),{1,1,-1}},d={point({-w,-h,0}),{0,1,-1}};
+        hud.data.insert(hud.data.end(),{a,b,c,a,c,d});
+        bool click=false;int x=-1,y=-1;
+        for(int i=0;i<2;i++){
+            optical.draw(hud,i,head.position);
+            Hand hand=tr.hand[i];bool down=hand.trigger>.55||(hand.buttons&1);
+            bool tapped=down&&!prevClick[i];prevClick[i]=down;
+            if(!(hand.buttons&8))continue;
+            auto r=mul(inv(panel),hand.aim);V dir=rot(r.orientation,{0,0,-1});
+            if(dir.z>-.03)continue;
+            float t=-r.position.z/dir.z;if(t<0||t>5)continue;
+            V p=r.position+dir*t;p.z=.012;
+            V color=down?V{1,.74,.28}:V{.51,1,.85};
+            V dx={.002f,0,0};
+            hud.quad(hand.aim.position-dx,hand.aim.position+dx,point(p)+dx,point(p)-dx,color*.8f);
+            for(int j=0;j<20;j++){
+                auto ring=[&](int k,float radius){return point(p+V{cosf(k*.314159f)*radius,sinf(k*.314159f)*radius,0});};
+                hud.quad(ring(j,.019),ring(j+1,.019),ring(j+1,.013),ring(j,.013),color);
+            }
+            if(optical.shown[i]&&optical.progress[i]>0){
+                auto arc=[&](int k,float r){return point(p+V{sinf(k*.15708f)*r,cosf(k*.15708f)*r,.001f});};
+                for(int k=0;k<int(optical.progress[i]*40);k++)hud.quad(arc(k,.026f),arc(k+1,.026f),arc(k+1,.021f),arc(k,.021f),{1,.72f,.32f});
+            }
+            if(tapped&&!click&&fabsf(p.x)<=w&&fabsf(p.y)<=h){click=true;x=int(720*(p.x/w+1));y=int(450*(1-p.y/h));}
+        }
+        auto bitmap=env->CallObjectMethod(activity,ui,x,y,click,back,optical.shown[0]||optical.shown[1]);
+        if(click)LOG("%s select via %s",overlay?"Game menu":"Room",optical.shown[0]||optical.shown[1]?"hands":"Touch");
+        if(bitmap){painter.upload(env,bitmap);env->DeleteLocalRef(bitmap);}
+    }
+    void frame(){
+        XrFrameState fs{XR_TYPE_FRAME_STATE};XR(xrWaitFrame(session,nullptr,&fs));XR(xrBeginFrame(session,nullptr));
+        XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=fs.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=local;
+        XrCompositionLayerProjectionView images[2]={{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        auto base=(const XrCompositionLayerBaseHeader*)&layer;
+        XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO};info.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;info.space=local;info.displayTime=end.displayTime;
+        XrView views[2]={{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t count;XrViewState state{XR_TYPE_VIEW_STATE};
+        XR(xrLocateViews(session,&info,&state,2,&count,views));
+        if(fs.shouldRender && count==2 && (state.viewStateFlags&3)==3){
+            Tracking14 sample{};auto& t=sample.input;for(int i=0;i<2;i++)t.eye[i]={views[i].pose,views[i].fov};
+            spatial.before(end.displayTime);readHands(t,sample.space,end.displayTime);
+            bool wasInGame=streaming||overlay;
+            optical.update(t,local,end.displayTime,focus,wasInGame);
+            bool b=t.hand[1].buttons&2,back=b&&!prevB;
+            bool toggle=(menuDown&&!prevMenu)||(wasInGame&&optical.back);
+            prevB=b;prevMenu=menuDown;
+            if(!wasInGame&&back)held=end.displayTime;
+            if(!b||wasInGame)held=0;
+            if(optical.center)first=true;
+            spatial.gather(session,local,end.displayTime,sample,optical.shown,env->CallIntMethod(activity,posture));
+            env->SetByteArrayRegion(packet,1,sizeof sample,(jbyte*)&sample);
+            auto meta=(jbyteArray)env->CallObjectMethod(activity,tick,packet,(jboolean)toggle,(jboolean)back,transform);
+            bool playing=meta!=nullptr;
+            float fade=env->CallFloatMethod(activity,menuOpacity);
+            bool show=fade!=0.f;
+            spatial.rumble(session,haptic,hands,playing&&focus&&!show,optical.shown);
+            if(ending&&!show&&!playing)roomFadeStart=end.displayTime;
+            ending=fade<0;
+            float roomLight=1;
+            if(roomFadeStart){
+                float k=std::clamp(float(end.displayTime-roomFadeStart)/220000000.f,0.f,1.f);
+                roomLight=k*k*(3.f-2.f*k);
+                if(k>=1||playing)roomFadeStart=0;
+            }
+            if(show!=overlay||playing!=streaming){
+                // Opening while holding the trigger must not select a button.
+                for(int i=0;i<2;++i)prevClick[i]=t.hand[i].trigger>.55f||(t.hand[i].buttons&1);
+                first=true;held=0;
+            }
+            overlay=show;
+            int size=targetSize.load();
+            int vw=std::min(width,playing?size>>16:1920);
+            int vh=std::min(height,playing?size&65535:1920);
+            if(playing!=streaming){
+                streaming=playing;
+                LOG("Present %s %dx%d per eye",playing?"stream":"room",vw,vh);
+            }
+            Mesh hud;
+            if(playing){
+                if(env->GetArrayLength(meta)==88){
+                    env->GetByteArrayRegion(meta,0,88,(jbyte*)latched);env->GetFloatArrayRegion(transform,0,16,matrix);
+                }
+                env->DeleteLocalRef(meta);
+            }
+            if(!playing||overlay)controls(t,end.displayTime,hud,!wasInGame&&!overlay&&(back||optical.back));
+            if(env->ExceptionCheck()){env->ExceptionDescribe();throw 2;}
+            for(int i=0;i<2;i++){
+                uint32_t index;XR(xrAcquireSwapchainImage(chain[i],nullptr,&index));
+                XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wait.timeout=XR_INFINITE_DURATION;
+                XR(xrWaitSwapchainImage(chain[i],&wait));
+                Eye eye=playing&&!overlay?latched[i]:t.eye[i];
+                painter.render(buffers[i][index].image,eye,hud,playing,i,matrix,vw,vh,playing&&overlay?&latched[i]:nullptr,fade,roomLight);
+                XR(xrReleaseSwapchainImage(chain[i],nullptr));
+                images[i].pose=eye.pose;images[i].fov=eye.fov;
+                images[i].subImage={chain[i],{{0,0},{vw,vh}},0};
+            }
+            layer.viewCount=2;layer.views=images;end.layerCount=1;end.layers=&base;
+        }else spatial.rumble(session,haptic,hands,false,optical.shown);
+        XR(xrEndFrame(session,&end));
+    }
+    void run(){
+        while(life==0)usleep(15000);if(life<0)return;
+        init();
+        while(life>=0&&!ended){events();if(running&&!ended)frame();else usleep(10000);}
+    }
+    ~App(){
+        if(clean)env->CallVoidMethod(activity,clean);
+        optical.close();
+        if(session)xrDestroySession(session);if(instance)xrDestroyInstance(instance);
+        if(display){eglMakeCurrent(display,0,0,0);eglDestroySurface(display,surface);eglDestroyContext(display,context);eglTerminate(display);}
+    }
+};
+extern "C" JNIEXPORT void JNICALL Java_studio_lumen_bridge_Lumen_lifecycle(JNIEnv*,jobject,jint state){life=state;}
+extern "C" JNIEXPORT void JNICALL Java_studio_lumen_bridge_Lumen_loop(JNIEnv* env,jobject activity){
+    App app{env,activity};
+    try{app.run();}catch(...){LOG("Stopped after XR failure");}
+}

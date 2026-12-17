@@ -1,0 +1,121 @@
+Upstream source copyright notices
+Grouped by component. Some files are build- or platform-specific.
+See THIRD_PARTY_NOTICES.md for versions, license texts and other credits.
+
+OpenXR SDK headers and loader
+Copyright (c) 2016 Oculus VR, LLC. All Rights reserved.
+Copyright (c) 2016, Oculus VR, LLC.
+Copyright (c) 2017 LunarG, Inc.
+Copyright (c) 2017 Valve Corporation
+Copyright (c) 2017-2019 LunarG, Inc.
+Copyright (c) 2017-2019 Valve Corporation
+Copyright (c) 2017-2026 The Khronos Group Inc.
+Copyright (c) 2018-2026 The Khronos Group Inc.
+Copyright (c) 2019 Collabora, Ltd.
+Copyright (c) 2019-2026 The Khronos Group Inc.
+Copyright (c) 2020-2021, Collabora, Ltd.
+Copyright (c) 2020-2026 The Khronos Group Inc.
+Copyright 2017-2026 The Khronos Group Inc.
+
+OpenXR Android JNI wrappers
+Copyright 2020-2021, Collabora, Ltd.
+
+jnipp (MIT, including build integration)
+Copyright (c) 2016 Mitchell Dowd
+Copyright 2021, Collabora, Ltd.
+
+Vulkan-Headers
+Copyright 2014-2026 The Khronos Group Inc.
+Copyright 2015-2026 The Khronos Group Inc.
+
+MoltenVK
+Copyright (c) 2012-2026 Dr. Torsten Hans (hans@ipacs.de)
+Copyright (c) 2015-2026 The Brenwill Workshop Ltd. (http://www.brenwill.com)
+Copyright (c) 2018-2026 Chip Davis for CodeWeavers
+Copyright (c) 2019-2026 Chip Davis for CodeWeavers
+Copyright (c) 2019-2026 Chip Davis for Codeweavers
+Copyright (c) 2020-2026 The Brenwill Workshop Ltd. (http://www.brenwill.com)
+Copyright (c) 2023-2026 Evan Tang for CodeWeavers
+Copyright (c) 2024-2026 Evan Tang for CodeWeavers
+
+cereal (binary archive and supporting headers)
+Copyright (c) 2014, Randolph Voorhies, Shane Grant
+
+Boost.Serialization credits retained by cereal (Boost Software License 1.0)
+(C) Copyright 2002 Robert Ramey - http://www.rrsd.com .
+(C) Copyright 2006 David Abrahams - http://www.boost.org.
+
+SPIRV-Cross
+Copyright (c) 2018-2024 The Khronos Group Inc.
+Copyright 2014-2016,2021 The Khronos Group, Inc.
+Copyright 2015-2021 Arm Limited
+Copyright 2016-2021 Arm Limited
+Copyright 2016-2021 Robert Konrad
+Copyright 2016-2021 The Brenwill Workshop Ltd.
+Copyright 2018-2021 Arm Limited
+Copyright 2018-2021 Bradley Austin Davis
+Copyright 2019-2021 Hans-Kristian Arntzen
+Copyright: 2014-2024 The Khronos Group Inc.
+
+SPIRV-Tools
+Copyright (C) 2026 Qualcomm Technologies, Inc.
+Copyright (c) 2015-2016 Google Inc.
+Copyright (c) 2015-2016 The Khronos Group Inc.
+Copyright (c) 2015-2020 The Khronos Group Inc.
+Copyright (c) 2015-2022 The Khronos Group Inc.
+Copyright (c) 2016 Google Inc.
+Copyright (c) 2017 Google Inc.
+Copyright (c) 2017 LunarG Inc.
+Copyright (c) 2017 Pierre Moreau
+Copyright (c) 2017 The Khronos Group Inc.
+Copyright (c) 2017 Valve Corporation
+Copyright (c) 2018 Google Inc.
+Copyright (c) 2018 Google LLC
+Copyright (c) 2018 Google LLC.
+Copyright (c) 2018 LunarG Inc.
+Copyright (c) 2018 The Khronos Group Inc.
+Copyright (c) 2018 Valve Corporation
+Copyright (c) 2018-2021 Google LLC
+Copyright (c) 2019 Google LLC
+Copyright (c) 2019 Google LLC.
+Copyright (c) 2019 LunarG Inc.
+Copyright (c) 2019 NVIDIA Corporation
+Copyright (c) 2019 The Khronos Group Inc.
+Copyright (c) 2019 Valve Corporation
+Copyright (c) 2020 André Perez Maselco
+Copyright (c) 2020 Google LLC
+Copyright (c) 2020 Stefano Milizia
+Copyright (c) 2020 The Khronos Group Inc.
+Copyright (c) 2020 Vasyl Teliman
+Copyright (c) 2020-2022 Google LLC
+Copyright (c) 2021 Alastair F. Donaldson
+Copyright (c) 2021 Google LLC
+Copyright (c) 2021 Google LLC.
+Copyright (c) 2021 LunarG Inc.
+Copyright (c) 2021 Mostafa Ashraf
+Copyright (c) 2021 Shiyu Liu
+Copyright (c) 2021 The Khronos Group Inc.
+Copyright (c) 2021 Valve Corporation
+Copyright (c) 2021 ZHOU He
+Copyright (c) 2022 Advanced Micro Devices, Inc.
+Copyright (c) 2022 Google LLC
+Copyright (c) 2022 Google LLC.
+Copyright (c) 2022 LunarG Inc.
+Copyright (c) 2022 The Khronos Group Inc.
+Copyright (c) 2022-2025 Arm Ltd.
+Copyright (c) 2023 Google Inc.
+Copyright (c) 2023 LunarG Inc.
+Copyright (c) 2023-2025 Arm Ltd.
+Copyright (c) 2024 Epic Games, Inc.
+Copyright (c) 2024 Google LLC
+Copyright (c) 2024 NVIDIA Corporation
+Copyright (c) 2025 Arm Ltd.
+Copyright (c) 2025 Google Inc.
+Copyright (c) 2025 Google LLC
+Copyright (c) 2025 Google LLC.
+Copyright (c) 2025 LunarG Inc.
+Copyright (c) 2025 The Khronos Group Inc.
+Copyright (c) 2026 Google LLC
+Copyright (c) 2026 LunarG Inc.
+Copyright 2025 Google LLC
+Copyright 2025 The Khronos Group Inc.

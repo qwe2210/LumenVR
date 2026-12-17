@@ -1,0 +1,3 @@
+8e807d5aeeed1e0f637af74c43db5dc6a6915a7a46c615174db0f35c017ebcb8  Vendor/libopenxr_loader.a
+52332b8e46a9ebf8e25471005ddc28ec4cab62a2b4e35599e421756f1b9fb690  Vendor/libopenxr_loader.so
+aef00b13bcc808adf15b85bef9ae67393d92be7ed5dfe41cad16fa809e4a4c5f  Vendor/MoltenVK/libMoltenVK.dylib
