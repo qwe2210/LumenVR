@@ -172,6 +172,7 @@ final class Hub {
             s.feedback=msg["ack"] as? Bool==true
             let band=msg["mhz"] as? Int ?? 0
             s.limited=direct && band<4900
+            s.smooth=s.limited && (msg["smooth"] as? Bool ?? true)
             let prefix=direct ? (band==0 ? "Direct   ·   ":band<4900 ? "2.4 GHz   ·   ":"5 GHz   ·   "):""
             s.measured={ [weak self,weak s] text in
                 guard let self,let s else{return}
@@ -261,6 +262,10 @@ final class Hub {
                 if f<0 {continue}
                 if Date()<blockedUntil || (direct && !Beacon.isDirectPeer(f)){close(f);continue}
                 socketOptions(f)
+                if lan {
+                    var service=Int32(NET_SERVICE_TYPE_VI)
+                    setsockopt(f,SOL_SOCKET,SO_NET_SERVICE_TYPE,&service,4)
+                }
                 state.lock()
                 if !running {state.unlock();close(f);return}
                 peer=f;state.unlock()

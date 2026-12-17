@@ -70,7 +70,9 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
     private var stopped=false, pointer=DesktopPointer()
     private var flow=DesktopFlow(12,limited:false,feedback:false)
     private var pending=false,forceNext=false,lastKey=0.0,configured=0,frameCount=0,lastMeter=0.0
-    var limited=false,feedback=false
+    var limited=false,feedback=false,smooth=false
+    private var schedule:DispatchSourceTimer?
+    private var lastTick=0.0
     var measured:((String)->Void)?
     private var stream:SCStream?, encoder:VTCompressionSession?
     private var lastFrame:CVPixelBuffer?, lastTime=0.0
@@ -93,6 +95,7 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
     func stop(){
         guard lock.withLock({if stopped{return false};stopped=true;pointer.release();return true}) else{return}
         queue.async { [self] in
+            schedule?.cancel();schedule=nil
             stream?.stopCapture(completionHandler:nil);stream=nil;lastFrame=nil
             if let encoder {VTCompressionSessionInvalidate(encoder)}
             encoder=nil
@@ -116,7 +119,7 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
     }
     private func configure(_ d:SCDisplay,_ mode:CGDisplayMode,_ limit:Int)throws {
         let (w,h)=quality.size(mode.pixelWidth,mode.pixelHeight,mbps:limited ? 24:limit)
-        flow=DesktopFlow(min(limit,max(12,w*h/100000)),limited:limited,feedback:feedback)
+        flow=DesktopFlow(min(smooth ? 9:limit,max(12,w*h/100000)),limited:limited,feedback:feedback)
         guard max(w,h)<=8192,w*h<=33554432 else{throw Failure.invalid}
         let config=SCStreamConfiguration()
         config.width=w;config.height=h;config.showsCursor=true
@@ -131,29 +134,48 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
         guard VTCompressionSessionCreate(allocator:nil,width:Int32(w),height:Int32(h),codecType:kCMVideoCodecType_HEVC,encoderSpecification:spec,imageBufferAttributes:nil,compressedDataAllocator:nil,outputCallback:nil,refcon:nil,compressionSessionOut:&encoder)==noErr,let encoder else{throw Failure.unavailable}
         VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_RealTime,value:kCFBooleanTrue)
         VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_AllowFrameReordering,value:kCFBooleanFalse)
-        VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_ExpectedFrameRate,value:60 as CFNumber)
+        VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_ExpectedFrameRate,value:(smooth ? 36:60) as CFNumber)
         VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_MaxKeyFrameInterval,value:180 as CFNumber)
         configured=flow.target
         VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_AverageBitRate,value:(configured*1000000) as CFNumber)
         guard VTCompressionSessionPrepareToEncodeFrames(encoder)==noErr,live else{throw Failure.unavailable}
-        try channel.reply(["op":"desktopReady","id":id,"width":w,"height":h,"sourceWidth":mode.pixelWidth,"sourceHeight":mode.pixelHeight,"control":access == .control,"audio":audio,"ack":feedback,"limited":limited])
+        try channel.reply(["op":"desktopReady","id":id,"width":w,"height":h,"sourceWidth":mode.pixelWidth,"sourceHeight":mode.pixelHeight,"control":access == .control,"audio":audio,"ack":feedback,"limited":limited,"smooth":smooth])
+        // The 2.4 GHz radio can deliver packets in bursts. Sample the newest
+        // uncompressed frame at half the room refresh. A late ACK only frees
+        // a slot. It must not immediately launch a burst of renders.
+        if smooth {
+            let timer=DispatchSource.makeTimerSource(flags:.strict,queue:queue)
+            timer.schedule(deadline:.now(),repeating:.nanoseconds(1_000_000_000/36),leeway:.milliseconds(1))
+            timer.setEventHandler{[weak self] in
+                guard let self else{return}
+                let now=ProcessInfo.processInfo.systemUptime
+                if now-self.lastTick<0.020 {return}
+                self.lastTick=now;self.flush()
+            }
+            schedule=timer;timer.resume()
+        }
         s.startCapture{[weak self] err in if err != nil {self?.fail()}}
         heartbeat()
     }
     // Static desktops may only produce a single sample. Periodically resend it
     // so the decoder can recover without needing local pointer activity.
     private func heartbeat(){
-        queue.asyncAfter(deadline:.now()+0.5){[weak self] in
+        // TCC and WindowServer queries may block. Do not run these on
+        // either the capture or the acknowledgement path.
+        DispatchQueue.global(qos:.utility).asyncAfter(deadline:.now()+0.5){[weak self] in
             guard let self,self.live else{return}
             guard self.display==CGMainDisplayID(),CGPreflightScreenCaptureAccess(),
                 self.access != .control || CGPreflightPostEventAccess() else{self.fail();return}
-            let now=ProcessInfo.processInfo.systemUptime
-            if self.flow.expired(now){self.fail();return}
-            if now-self.lastTime>1.8 && self.lastFrame != nil {
-                self.pending=true
-                self.flush()
+            self.queue.async {
+                guard self.live else{return}
+                let now=ProcessInfo.processInfo.systemUptime
+                if self.flow.expired(now){self.fail();return}
+                if now-self.lastTime>1.8 && self.lastFrame != nil {
+                    self.pending=true
+                    if !self.smooth {self.flush()}
+                }
+                self.heartbeat()
             }
-            self.heartbeat()
         }
     }
     func stream(_ stream:SCStream,didOutputSampleBuffer sample:CMSampleBuffer,of type:SCStreamOutputType){
@@ -163,7 +185,7 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
               let value=attachments.first?[.status] as? Int else{return}
         if value==SCFrameStatus.blank.rawValue || value==SCFrameStatus.suspended.rawValue {fail();return}
         guard value==SCFrameStatus.complete.rawValue,let pb=sample.imageBuffer else{return}
-        lastFrame=pb;pending=true;flush()
+        lastFrame=pb;pending=true;if !smooth {flush()}
     }
     func acknowledge(_ data:Data){
         guard data.count==9 else{return}
@@ -179,7 +201,7 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
                 self.measured?("\(fps) FPS   ·   \(self.flow.target) Mbps   ·   ACK \(Int(self.flow.meanMS)) ms")
                 self.frameCount=0;self.lastMeter=time
             }
-            self.flush()
+            if !self.smooth {self.flush()}
         }
     }
     private func flush(){
@@ -199,14 +221,14 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
             guard self.live else{return}
             if err != noErr {self.fail();return}
             guard let sample else{
-                self.queue.async{self.flow.cancel(key);self.flush()}
+                self.queue.async{self.flow.cancel(key);if !self.smooth {self.flush()}}
                 return
             }
             guard var packet=Self.annexB(sample) else{self.fail();return}
             packet.replaceSubrange(0..<8,with:raw(key.littleEndian))
             do {
                 try self.channel.send(6,packet,allow:{self.live})
-                if !self.feedback {self.queue.async{self.flow.cancel(key);self.flush()}}
+                if !self.feedback {self.queue.async{self.flow.cancel(key);if !self.smooth {self.flush()}}}
             }catch{self.fail()}
         }
         if status != noErr {fail()}

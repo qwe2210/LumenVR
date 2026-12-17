@@ -7,6 +7,8 @@ final class Language {
     static String t(String text){
         if(!english)return text;
         switch(text){
+            case "平稳 36 FPS":return "Steady 36 FPS";
+            case "优先 60 FPS":return "Prefer 60 FPS";
             case "LumenVR · 版权声明":return "LumenVR copyright";
             case "第三方组件与来源":return "Components and sources";
             case "上游版权声明":return "Upstream copyrights";

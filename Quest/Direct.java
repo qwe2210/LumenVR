@@ -22,6 +22,21 @@ final class Direct {
     volatile boolean listen;
     String ssid,password;
     volatile int frequency;
+    private WifiManager.WifiLock videoLock;
+    void interactive(boolean active){
+        handler.post(()->{
+            try{
+                if(active&&videoLock==null){
+                    WifiManager wifi=(WifiManager)ui.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                    WifiManager.WifiLock lock=wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY,"Lumen:desktop");
+                    lock.acquire();videoLock=lock;
+                }else if(!active&&videoLock!=null){
+                    WifiManager.WifiLock lock=videoLock;videoLock=null;
+                    if(lock.isHeld())lock.release();
+                }
+            }catch(RuntimeException e){Log.i("Lumen","Low latency Wi-Fi unavailable");}
+        });
+    }
     Direct(Lumen ui){
         this.ui=ui;
         manager=(WifiP2pManager)ui.getSystemService(Context.WIFI_P2P_SERVICE);
@@ -110,7 +125,7 @@ final class Direct {
         }
         owned=false;frequency=0;
     }
-    void shutdown(){ended=true;stopNow();}
+    void shutdown(){interactive(false);ended=true;stopNow();}
     void watch(){
         WifiManager wm=(WifiManager)ui.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         WifiManager.MulticastLock lock=wm.createMulticastLock("Lumen discovery");

@@ -12,6 +12,9 @@ final class Workspace {
     final Lumen ui;
     Player player;
     int access,mode;
+    long lastPresentation,maxGap;
+    int stalls;
+    boolean smooth=true,reopening;
     boolean ack,limited,requested,control,audio,visible,shift,symbols,secondary,mouseDrag;
     String id="";
     final float[] matrix=new float[16];
@@ -23,8 +26,9 @@ final class Workspace {
     void open(){
         if(requested)return;
         if(access==0){ui.note="请先在 Mac 上开启桌面共享";return;}
+        smooth=ui.getPreferences(0).getBoolean("smoothDirect",true);
         requested=true;start=SystemClock.elapsedRealtime();
-        ui.note="正在打开桌面…";ui.link.request("desktop","ack",true,"mhz",ui.p2p?ui.direct.frequency:0);
+        ui.note="正在打开桌面…";ui.link.request("desktop","ack",true,"smooth",smooth,"mhz",ui.p2p?ui.direct.frequency:0);
     }
     void ready(JSONObject m){
         if(!requested||access==0||player==null)return;
@@ -34,19 +38,24 @@ final class Workspace {
         control=access==2&&m.optBoolean("control");
         audio=m.optBoolean("audio");ack=m.optBoolean("ack");limited=m.optBoolean("limited");
         if(audio)ui.quiet();
+        if(ui.wifi)ui.direct.interactive(true);
+        lastPresentation=maxGap=0;stalls=0;
         player.reset();player.eye=w;player.height=h;player.desktop=true;
         aspect=m.optInt("sourceWidth",w)/(float)Math.max(1,m.optInt("sourceHeight",h));
         if(aspect<.1f||aspect>10)aspect=w/(float)h;
         mode=0;recenter++;ui.dirty=true;
-        Log.i("Lumen","Desktop "+w+"x"+h+" control="+control+" audio="+audio+" paced="+ack+" limited="+limited);
+        Log.i("Lumen","Desktop "+w+"x"+h+" control="+control+" audio="+audio+" paced="+ack+" limited="+limited+" smooth="+m.optBoolean("smooth"));
     }
     void close(boolean notify){
+        reopening=false;
         if(!requested)return;
         if(notify&&ui.link!=null)ui.link.request("closeDesktop");
+        if(ui.wifi)ui.direct.interactive(false);
         requested=control=visible=secondary=mouseDrag=false;id="";held=0;
         if(audio)ui.quiet();
         audio=false;ui.dirty=true;ui.note="";ui.hits.clear();
         if(player!=null)player.reset();
+        Log.i("Lumen","Desktop gaps over 80ms="+stalls+" max="+maxGap);
         Log.i("Lumen","Desktop closed");
     }
     void video(Link src,byte[] buf){
@@ -70,7 +79,16 @@ final class Workspace {
         if(!visible&&SystemClock.elapsedRealtime()-start>7000){close(true);ui.note="未收到桌面画面，请检查 Mac 权限和画质";return 0;}
         if(id.isEmpty()||player==null)return 0;
         try{
-            if(player.update(matrix)!=null&&!visible){visible=true;ui.dirty=true;ui.hits.clear();Log.i("Lumen","Desktop visible");}
+            if(player.update(matrix)!=null){
+                long now=SystemClock.elapsedRealtime();
+                if(lastPresentation!=0){
+                    long gap=now-lastPresentation;
+                    if(gap>80)stalls++;
+                    maxGap=Math.max(maxGap,gap);
+                }
+                lastPresentation=now;
+                if(!visible){visible=true;ui.dirty=true;ui.hits.clear();Log.i("Lumen","Desktop visible");}
+            }
         }catch(Exception e){close(true);return 0;}
         if(!visible)return 0;
         System.arraycopy(matrix,0,result,0,16);
@@ -141,7 +159,11 @@ final class Workspace {
             row("宽度",0,meters(width),42,134);row("距离",1,meters(distance),751,134);
             row("水平位置",3,meters(offset),42,236);row("垂直位置",4,meters(lift),751,236);
             row("曲率",2,Math.round(curve*360/Math.PI)+"°",42,338);
-            ui.btn("重置",751,338,592,72,ui.slate,()->{width=2.15f;distance=1.75f;curve=.32f;lift=.04f;offset=0;recenter++;});
+            if(limited)ui.btn(smooth?"平稳 36 FPS":"优先 60 FPS",751,338,327,72,smooth?ui.mint:ui.purple,()->{
+                ui.getPreferences(0).edit().putBoolean("smoothDirect",!smooth).apply();
+                close(true);reopening=true;
+            });
+            ui.btn("重置",limited?1090:751,338,limited?253:592,72,ui.slate,()->{width=2.15f;distance=1.75f;curve=.32f;lift=.04f;offset=0;recenter++;});
         }else if(mode==2){
             String[] rows=symbols?new String[]{"!@#$%^&*()","-_+=[]{}:;","'\"\\/|?~\u0060<>",",."}:new String[]{"1234567890","qwertyuiop","asdfghjkl","zxcvbnm,."};
             for(int j=0;j<4;j++){

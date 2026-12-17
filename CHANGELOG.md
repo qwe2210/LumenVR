@@ -5,8 +5,9 @@
 ## 1.7 preview · Unreleased
 
 - Add an optional Mac desktop in the room and game menu, with a curved virtual display, system audio, pointer control, a virtual keyboard and per-connection permissions. Retire folder sharing.
+- Pace desktop frames using decoder feedback. On 2.4 GHz or unknown-band Wi-Fi Direct, select a 36 or 60 fps target in the headset.
 - Add English and Simplified Chinese settings, negotiated refresh rates, bounded encoding queues, adaptive bitrate, authenticated game recovery, performance monitoring and per-game profiles.
-- 新增可调曲面桌面、桌面音频、控制与会话授权，移除文件浏览。新增中英文界面、高刷新率、编码队列优化、动态码率、游戏断线恢复、性能面板及逐应用设置。
+- 新增可调曲面桌面、桌面音频、控制与会话授权，移除文件浏览。桌面根据解码回执调节码率和发送节奏。2.4 GHz 或未知频段直连可在头显选择 36 或 60 FPS 目标。新增中英文界面、高刷新率、编码队列优化、动态码率、游戏断线恢复、性能面板及逐应用设置。
 
 ## [v1.6.0](https://github.com/qwe2210/LumenVR/releases/tag/v1.6.0)
 

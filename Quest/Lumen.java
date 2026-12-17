@@ -115,7 +115,7 @@ public final class Lumen extends Activity {
     synchronized void disconnect(){
         if(link!=null)link.close();
         menu.reset();quiet();link=null; online=playing=false;if(direct!=null)direct.listen=wifi;pin="";page="pair";note="";dirty=true;
-        workspace.close(false);workspace.access=0;monitor.reset();retryUntil=0;pendingGame=null;
+        workspace.reopening=false;workspace.close(false);workspace.access=0;monitor.reset();retryUntil=0;pendingGame=null;
         if(player!=null)player.reset();
     }
     synchronized void waitForMac(Link who){
@@ -257,6 +257,7 @@ public final class Lumen extends Activity {
                 break;
             case "desktopReady":if(background)workspace.close(true);else workspace.ready(m);break;
             case "desktopClosed":
+                if(workspace.reopening){workspace.reopening=false;if(!background)workspace.open();break;}
                 workspace.close(false);
                 if(m.optBoolean("denied"))note="请先在 Mac 上开启桌面共享";
                 if(m.optBoolean("error"))note="未收到桌面画面，请检查 Mac 权限和画质";
