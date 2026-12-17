@@ -46,3 +46,50 @@ final class Feed {
         catch{shutdown(channel.fd,SHUT_RDWR)}
     }
 }
+
+// Capture-to-decoder acknowledgements bound the number of frames in the
+// encoder + socket + receiver. They need no synchronized wall clocks.
+// Only an unencoded capture may be replaced. Discarding an encoded P frame
+// would corrupt all dependent frames up to the next random access point.
+struct DesktopFlow {
+    private(set) var target:Int, ceiling:Int, meanMS=0.0, count=0
+    private var start=0.0, low=Double.infinity, total=0.0, delayed=0, clear=0
+    private var serial=UInt64.random(in:1...UInt64.max/2)
+    private var flight:[UInt64:Double]=[:]
+    let window:Int
+    init(_ budget:Int,limited:Bool,feedback:Bool) {
+        ceiling=limited ? min(budget,14):budget
+        target=limited ? min(9,ceiling):ceiling
+        window=feedback ? 3:2
+    }
+    var full:Bool{flight.count>=window}
+    func expired(_ now:Double)->Bool {flight.values.contains{now-$0>4}}
+    mutating func submit(_ now:Double)->UInt64? {
+        guard !full else{return nil}
+        serial &+= 1
+        flight[serial]=now
+        return serial
+    }
+    mutating func cancel(_ key:UInt64){flight[key]=nil}
+    @discardableResult
+    mutating func acknowledge(_ key:UInt64,_ now:Double)->Bool {
+        guard let sent=flight.removeValue(forKey:key) else{return false}
+        let elapsed=max(0,(now-sent)*1000)
+        if count==0 {start=now}
+        count+=1
+        total+=elapsed
+        low=min(low,elapsed)
+        if elapsed>max(39,min(55,low+21)) {delayed+=1}
+        if now-start>=0.48 && count>=6 {
+            meanMS=total/Double(count)
+            if delayed*4>=count || meanMS>46 {
+                target=max(4,target*3/4);clear=0
+            }else if meanMS<32 && delayed*10<count {
+                clear+=1
+                if clear>=4 {target=min(ceiling,target+1);clear=0}
+            }else{clear=0}
+            count=0;total=0;delayed=0
+        }
+        return true
+    }
+}

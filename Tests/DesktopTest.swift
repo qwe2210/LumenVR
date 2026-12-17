@@ -23,6 +23,31 @@ import CoreGraphics
         precondition(budget.target==12)
         for _ in 0..<80 {budget.update(writeMS:1,rtt:4,late:0,hz:90)}
         precondition(budget.target==64)
+        var flow=DesktopFlow(24,limited:true,feedback:true)
+        precondition(flow.target==9 && flow.ceiling==14)
+        let a=flow.submit(0)!,b=flow.submit(0.01)!,c=flow.submit(0.02)!
+        precondition(flow.full && flow.submit(0.03)==nil && flow.expired(4.01))
+        precondition(flow.acknowledge(b,0.06))
+        precondition(!flow.acknowledge(b,0.07))
+        precondition(flow.acknowledge(a,0.08) && flow.acknowledge(c,0.09))
+        for i in 1...40 {
+            let time=Double(i)*0.1
+            let key=flow.submit(time)!
+            precondition(flow.acknowledge(key,time+0.08))
+        }
+        precondition(flow.target==4)
+        for i in 1...1400 {
+            let time=5+Double(i)/60
+            let key=flow.submit(time)!
+            precondition(flow.acknowledge(key,time+0.012))
+        }
+        precondition(flow.target==14)
+        var legacy=DesktopFlow(24,limited:false,feedback:false)
+        let one=legacy.submit(0)!
+        precondition(legacy.submit(0.01) != nil && legacy.full)
+        legacy.cancel(one)
+        precondition(!legacy.full)
         print("Desktop dimensions, input bounds, adaptive decrease and recovery OK")
+        print("Three-frame window, duplicate and reordered ACKs, stall timeout, 2.4 GHz recovery and legacy send OK")
     }
 }

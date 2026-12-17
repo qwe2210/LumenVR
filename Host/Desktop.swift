@@ -67,7 +67,11 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
     private let sendAudio=DispatchQueue(label:"Lumen.desktop.sendAudio",qos:.userInteractive)
     private let audioSlots=DispatchSemaphore(value:4)
     private let lock=NSLock()
-    private var stopped=false, inFlight=0, pointer=DesktopPointer()
+    private var stopped=false, pointer=DesktopPointer()
+    private var flow=DesktopFlow(12,limited:false,feedback:false)
+    private var pending=false,forceNext=false,lastKey=0.0,configured=0,frameCount=0,lastMeter=0.0
+    var limited=false,feedback=false
+    var measured:((String)->Void)?
     private var stream:SCStream?, encoder:VTCompressionSession?
     private var lastFrame:CVPixelBuffer?, lastTime=0.0
     private var pcm=Data()
@@ -111,7 +115,8 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
         }
     }
     private func configure(_ d:SCDisplay,_ mode:CGDisplayMode,_ limit:Int)throws {
-        let (w,h)=quality.size(mode.pixelWidth,mode.pixelHeight,mbps:limit)
+        let (w,h)=quality.size(mode.pixelWidth,mode.pixelHeight,mbps:limited ? 24:limit)
+        flow=DesktopFlow(min(limit,max(12,w*h/100000)),limited:limited,feedback:feedback)
         guard max(w,h)<=8192,w*h<=33554432 else{throw Failure.invalid}
         let config=SCStreamConfiguration()
         config.width=w;config.height=h;config.showsCursor=true
@@ -127,10 +132,11 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
         VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_RealTime,value:kCFBooleanTrue)
         VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_AllowFrameReordering,value:kCFBooleanFalse)
         VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_ExpectedFrameRate,value:60 as CFNumber)
-        VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_MaxKeyFrameInterval,value:60 as CFNumber)
-        VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_AverageBitRate,value:(min(limit,max(12,w*h/100000))*1000000) as CFNumber)
+        VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_MaxKeyFrameInterval,value:180 as CFNumber)
+        configured=flow.target
+        VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_AverageBitRate,value:(configured*1000000) as CFNumber)
         guard VTCompressionSessionPrepareToEncodeFrames(encoder)==noErr,live else{throw Failure.unavailable}
-        try channel.reply(["op":"desktopReady","id":id,"width":w,"height":h,"sourceWidth":mode.pixelWidth,"sourceHeight":mode.pixelHeight,"control":access == .control,"audio":audio])
+        try channel.reply(["op":"desktopReady","id":id,"width":w,"height":h,"sourceWidth":mode.pixelWidth,"sourceHeight":mode.pixelHeight,"control":access == .control,"audio":audio,"ack":feedback,"limited":limited])
         s.startCapture{[weak self] err in if err != nil {self?.fail()}}
         heartbeat()
     }
@@ -141,7 +147,12 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
             guard let self,self.live else{return}
             guard self.display==CGMainDisplayID(),CGPreflightScreenCaptureAccess(),
                 self.access != .control || CGPreflightPostEventAccess() else{self.fail();return}
-            if let pb=self.lastFrame,ProcessInfo.processInfo.systemUptime-self.lastTime>0.45 {self.encode(pb,true)}
+            let now=ProcessInfo.processInfo.systemUptime
+            if self.flow.expired(now){self.fail();return}
+            if now-self.lastTime>1.8 && self.lastFrame != nil {
+                self.pending=true
+                self.flush()
+            }
             self.heartbeat()
         }
     }
@@ -152,20 +163,51 @@ final class DesktopSession:NSObject,SCStreamOutput,SCStreamDelegate {
               let value=attachments.first?[.status] as? Int else{return}
         if value==SCFrameStatus.blank.rawValue || value==SCFrameStatus.suspended.rawValue {fail();return}
         guard value==SCFrameStatus.complete.rawValue,let pb=sample.imageBuffer else{return}
-        lastFrame=pb;encode(pb,false)
+        lastFrame=pb;pending=true;flush()
     }
-    private func encode(_ pb:CVPixelBuffer,_ force:Bool){
-        guard let encoder,lock.withLock({if stopped || inFlight>=2{return false};inFlight+=1;return true}) else{return}
-        lastTime=ProcessInfo.processInfo.systemUptime
+    func acknowledge(_ data:Data){
+        guard data.count==9 else{return}
+        let key=data.withUnsafeBytes{UInt64(littleEndian:$0.loadUnaligned(as:UInt64.self))}
+        let time=ProcessInfo.processInfo.systemUptime
+        queue.async{[weak self] in
+            guard let self,self.live,self.feedback,self.flow.acknowledge(key,time) else{return}
+            if data[8] != 0 && time-self.lastKey>0.25 {self.forceNext=true;self.pending=true}
+            self.frameCount+=1
+            if self.lastMeter==0 {self.lastMeter=time}
+            if time-self.lastMeter>1 {
+                let fps=Int((Double(self.frameCount)/(time-self.lastMeter)).rounded())
+                self.measured?("\(fps) FPS   ·   \(self.flow.target) Mbps   ·   ACK \(Int(self.flow.meanMS)) ms")
+                self.frameCount=0;self.lastMeter=time
+            }
+            self.flush()
+        }
+    }
+    private func flush(){
+        guard pending,live,let encoder,let pb=lastFrame else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        guard let key=flow.submit(now) else{return}
+        if configured != flow.target {
+            configured=flow.target
+            VTSessionSetProperty(encoder,key:kVTCompressionPropertyKey_AverageBitRate,value:(configured*1000000) as CFNumber)
+        }
+        let force=forceNext || now-lastTime>1.8
+        pending=false;forceNext=false;lastTime=now
+        if force {lastKey=now}
         let opts=force ? [kVTEncodeFrameOptionKey_ForceKeyFrame:true] as CFDictionary:nil
         let status=VTCompressionSessionEncodeFrame(encoder,imageBuffer:pb,presentationTimeStamp:CMTime(seconds:lastTime,preferredTimescale:60000),duration:.invalid,frameProperties:opts,infoFlagsOut:nil){[weak self] err,_,sample in
             guard let self else{return}
-            defer{self.lock.withLock{self.inFlight-=1}}
             guard self.live else{return}
             if err != noErr {self.fail();return}
-            guard let sample else{return}
-            guard let packet=Self.annexB(sample) else{self.fail();return}
-            do {try self.channel.send(6,packet,allow:{self.live})}catch{self.fail()}
+            guard let sample else{
+                self.queue.async{self.flow.cancel(key);self.flush()}
+                return
+            }
+            guard var packet=Self.annexB(sample) else{self.fail();return}
+            packet.replaceSubrange(0..<8,with:raw(key.littleEndian))
+            do {
+                try self.channel.send(6,packet,allow:{self.live})
+                if !self.feedback {self.queue.async{self.flow.cancel(key);self.flush()}}
+            }catch{self.fail()}
         }
         if status != noErr {fail()}
     }

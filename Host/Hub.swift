@@ -126,6 +126,7 @@ final class Hub {
     private var liveGame:Game?
     var refresh=90,adaptive=true
     var shared:((DesktopAccess,Bool)->Void)?
+    var desktopMeter:((String)->Void)?
     var telemetry:((Int,Int,Double,Double,Int)->Void)?
     func policy(_ url:URL)->StreamPolicy {StreamPolicy(url,eye:eye,cap:mbps,hz:refresh,trace:trace,adaptive:adaptive)}
     func share(_ access:DesktopAccess,_ selected:DesktopQuality,_ audio:Bool) {
@@ -160,13 +161,21 @@ final class Hub {
             }
         }
     }
-    private func openDesktop(_ link:Channel) throws {
+    private func openDesktop(_ link:Channel,_ msg:Message) throws {
         closeDesktop()
         let session=state.withLock{()->DesktopSession? in
             guard running,grant != .off,client === link else{return nil}
             let s=DesktopSession(link,grant,quality,desktopAudio){[weak self] in
                 guard let self else{return 0}
                 return self.state.withLock{Float(self.volume)}
+            }
+            s.feedback=msg["ack"] as? Bool==true
+            let band=msg["mhz"] as? Int ?? 0
+            s.limited=direct && band<4900
+            let prefix=direct ? (band==0 ? "Direct   ·   ":band<4900 ? "2.4 GHz   ·   ":"5 GHz   ·   "):""
+            s.measured={ [weak self,weak s] text in
+                guard let self,let s else{return}
+                self.state.withLock{if self.desktop === s {self.desktopMeter?(prefix+text)}}
             }
             s.onFailure={ [weak self,weak s] in if let s {self?.closeDesktop(s,error:true)} }
             desktop=s;liveGame?.feed.desktop(desktopAudio)
@@ -341,6 +350,11 @@ final class Hub {
         while true {
             let (kind,data)=try channel.read()
             if let game=active,state.withLock({game.done}) {game.stop();active=nil}
+            if kind==8 {
+                guard data.count==9 else{throw Failure.invalid}
+                state.withLock{desktop}?.acknowledge(data)
+                continue
+            }
             if kind==2 {
                 guard data.count==240 || data.count==432 else {throw Failure.invalid}
                 if let game=active {
@@ -361,7 +375,7 @@ final class Hub {
                 let name=msg["name"] as? String ?? ""
                 report?(String(name.prefix(22)),op=="saved" ? msg["error"] as? String : nil)
             case "ping": try channel.reply(["op":"pong"])
-            case "desktop":try openDesktop(channel)
+            case "desktop":try openDesktop(channel,msg)
             case "closeDesktop":closeDesktop()
             case "input":state.withLock{desktop}?.input(msg)
             case "feedback":

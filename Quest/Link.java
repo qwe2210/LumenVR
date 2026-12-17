@@ -26,6 +26,7 @@ final class Link extends Thread {
     }
     synchronized void post(byte[] data){
         if(data[0]==2) newest=data;
+        else if(data[0]==8&&control.size()<64)control.addFirst(data);
         else if(control.size()<64)control.add(data);
         else close();
         notifyAll();

@@ -72,7 +72,9 @@ Use trusted devices and private networks. The encrypted transport has not underg
 
 Only the main display is captured. Notifications, other visible windows and system audio may contain private information. Use trusted devices and close sensitive windows first. Protected video may be blank. The desktop uses hardware HEVC up to 60 fps. Two simultaneous streams require sufficient codec capacity.
 
-**Auto** chooses 1440p with a bitrate budget of at least 48 Mbps and 1080p below it. **1080p**, **1440p** and **4K** target the short edge (1080, 1440 or 2160 pixels), capped at source size. **Native** uses the display backing pixels. The encoded dimensions round to even pixels and the virtual surface keeps the source aspect ratio. If the hardware rejects a very large display, try a lower preset. Changing quality or audio closes the active panel. Reopen it from Quest.
+**Wi-Fi Direct** requests 5 GHz where available. If the headset reports 2.4 GHz or the band is unknown, Auto starts at up to 1080p and 9 Mbps. The desktop encoder adjusts its bitrate using frame acknowledgements. At most three frames can be awaiting acknowledgement. Newer screen captures replace unsent ones when the network slows. The Mac Desktop tab shows acknowledged FPS, target bitrate and mean ACK time from encoder input to the decoder receipt on Mac. This excludes headset display time. Static desktops need fewer updates.
+
+On other links, **Auto** chooses 1440p with a bitrate budget of at least 48 Mbps and 1080p below it. **1080p**, **1440p** and **4K** target the short edge (1080, 1440 or 2160 pixels), capped at source size. **Native** uses the display backing pixels. The encoded dimensions round to even pixels and the virtual surface keeps the source aspect ratio. If the hardware rejects a very large display, try a lower preset. Changing quality or audio closes the active panel. Reopen it from Quest.
 
 ### Tuning and diagnostics
 

@@ -21,6 +21,7 @@ final class Direct {
     volatile boolean ended;
     volatile boolean listen;
     String ssid,password;
+    volatile int frequency;
     Direct(Lumen ui){
         this.ui=ui;
         manager=(WifiP2pManager)ui.getSystemService(Context.WIFI_P2P_SERVICE);
@@ -80,7 +81,7 @@ final class Direct {
                 }
                 if(ip!=null){
                     Log.i("Lumen","Wi-Fi Direct ready, MHz="+g.getFrequency());
-                    ui.ready(ssid,password,ip);
+                    frequency=g.getFrequency();ui.ready(ssid,password,ip);
                 }else if(remaining>0)handler.postDelayed(()->inspect(id,remaining-1),350);
                 else fail("未能确认直连网络，请重试");
             });
@@ -107,7 +108,7 @@ final class Direct {
                 }else old.close();
             }catch(Exception ignored){old.close();}
         }
-        owned=false;
+        owned=false;frequency=0;
     }
     void shutdown(){ended=true;stopNow();}
     void watch(){

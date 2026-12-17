@@ -12,7 +12,7 @@ final class Workspace {
     final Lumen ui;
     Player player;
     int access,mode;
-    boolean requested,control,audio,visible,shift,symbols,secondary,mouseDrag;
+    boolean ack,limited,requested,control,audio,visible,shift,symbols,secondary,mouseDrag;
     String id="";
     final float[] matrix=new float[16];
     float width=2.15f,distance=1.75f,lift=.04f,curve=.32f,offset,aspect;
@@ -24,7 +24,7 @@ final class Workspace {
         if(requested)return;
         if(access==0){ui.note="请先在 Mac 上开启桌面共享";return;}
         requested=true;start=SystemClock.elapsedRealtime();
-        ui.note="正在打开桌面…";ui.link.request("desktop");
+        ui.note="正在打开桌面…";ui.link.request("desktop","ack",true,"mhz",ui.p2p?ui.direct.frequency:0);
     }
     void ready(JSONObject m){
         if(!requested||access==0||player==null)return;
@@ -32,13 +32,13 @@ final class Workspace {
         if(w<2||h<2||w>8192||h>8192){close(true);return;}
         id=m.optString("id","");
         control=access==2&&m.optBoolean("control");
-        audio=m.optBoolean("audio");
+        audio=m.optBoolean("audio");ack=m.optBoolean("ack");limited=m.optBoolean("limited");
         if(audio)ui.quiet();
         player.reset();player.eye=w;player.height=h;player.desktop=true;
         aspect=m.optInt("sourceWidth",w)/(float)Math.max(1,m.optInt("sourceHeight",h));
         if(aspect<.1f||aspect>10)aspect=w/(float)h;
         mode=0;recenter++;ui.dirty=true;
-        Log.i("Lumen","Desktop "+w+"x"+h+" control="+control+" audio="+audio);
+        Log.i("Lumen","Desktop "+w+"x"+h+" control="+control+" audio="+audio+" paced="+ack+" limited="+limited);
     }
     void close(boolean notify){
         if(!requested)return;
@@ -52,7 +52,15 @@ final class Workspace {
     void video(Link src,byte[] buf){
         synchronized(ui){
             if(ui.link!=src||id.isEmpty()||player==null)return;
-            try{player.decode(buf);}catch(Exception e){close(true);ui.note="视频解码失败";Log.e("Lumen","Desktop decoder",e);}
+            try{
+                player.decode(buf);
+                if(ack&&buf.length>=9){
+                    byte[] receipt=new byte[10];receipt[0]=8;
+                    System.arraycopy(buf,1,receipt,1,8);
+                    receipt[9]=(byte)(player.waitIDR?1:0);
+                    src.post(receipt);
+                }
+            }catch(Exception e){close(true);ui.note="视频解码失败";Log.e("Lumen","Desktop decoder",e);}
         }
     }
     // Values 0..15 are the decoder's texture matrix. All screen dimensions
@@ -120,7 +128,7 @@ final class Workspace {
         ui.dirty=false;ui.hits.clear();ui.bitmap.eraseColor(Color.TRANSPARENT);
         ui.box(0,0,1440,mode==0?108:mode==1?456:704,28,ui.deep);
         ui.label(player.eye+" × "+player.height,28,46,28,ui.ink,true);
-        ui.label(control?"允许控制":"仅查看",28,84,24,ui.mint,false);
+        ui.label(Language.t(control?"允许控制":"仅查看")+(limited?" · 2.4G":""),28,84,22,ui.mint,false);
         ui.btn("屏幕",264,14,177,80,mode==1?ui.mint:ui.slate,()->mode=mode==1?0:1);
         if(control){
             ui.btn("键盘",451,14,172,80,mode==2?ui.mint:ui.slate,()->mode=mode==2?0:2);

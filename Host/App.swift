@@ -96,6 +96,7 @@ final class Control:ObservableObject {
     @Published var encode=0.0
     @Published var access=DesktopAccess.off
     @Published var sharing=false
+    @Published var desktopStats=""
     @Published var quality=DesktopQuality.automatic
     @Published var systemAudio=true
     func grant(_ level:DesktopAccess) {
@@ -155,10 +156,16 @@ final class Control:ObservableObject {
                 }
             }
             h.refresh=refresh;h.adaptive=adaptive
+            h.desktopMeter={ [weak self] text in
+                DispatchQueue.main.async{
+                    guard let self,self.generation==id,self.sharing else{return}
+                    self.desktopStats=text
+                }
+            }
             h.shared={ [weak self] access,active in
                 DispatchQueue.main.async{
                     guard let self,self.generation==id else{return}
-                    self.access=access;self.sharing=active
+                    self.access=access;self.sharing=active;self.desktopStats=""
                 }
             }
             h.telemetry={ [weak self] rate,budget,rtt,encode,drops in
@@ -467,6 +474,7 @@ struct Desk:View {
             HStack{
                 Label(L("Mac 桌面"),systemImage:"display").font(.title2.bold())
                 Spacer()
+                if model.sharing {Text(model.desktopStats).font(.caption.monospaced()).foregroundStyle(Color.sea)}
                 Text(model.sharing ? L("正在共享主屏幕"):model.online ? L("头显已连接"):L("请先连接头显")).foregroundStyle(model.sharing ? Color.orange:.mist)
             }
             VStack(alignment:.leading,spacing:14){
