@@ -12,6 +12,7 @@ final class Player {
     final Map<Long,byte[]> poses=new LinkedHashMap<>();
     int eye=1024,height=1024;
     boolean hevc,desktop;
+    final DesktopPacer pacer=new DesktopPacer();
     long losses,bytes,skipped;
     float decodeMs,latchMs;
     String label(){return hevc?"HEVC":"AVC";}
@@ -25,6 +26,7 @@ final class Player {
     }
     synchronized void reset(){
         if(codec!=null){try{codec.stop();codec.release();}catch(Exception ignored){}codec=null;}
+        pacer.reset(false,false);
         losses=bytes=skipped=0;decodeMs=latchMs=0;poses.clear();pending=false;waitIDR=true;seq=outputs=displayed=matched=lastOutput=0;lastStamp=-1;
     }
     void drain(){
@@ -35,12 +37,20 @@ final class Player {
             if(id<0)continue;
             boolean usable=(info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0&&info.size>0;
             if(!usable){codec.releaseOutputBuffer(id,false);continue;}
-            if(pending)skipped++;
-            lastOutput=info.presentationTimeUs;
-            decodeMs=.85f*decodeMs+.15f*(System.nanoTime()/1000-lastOutput)/1000f;
-            codec.releaseOutputBuffer(id,lastOutput*1000L);
-            outputs++;pending=true;
+            long stamp=info.presentationTimeUs;
+            decodeMs=.85f*decodeMs+.15f*(System.nanoTime()/1000-stamp)/1000f;
+            outputs++;
+            if(pacer.enabled()){
+                int old=pacer.offer(id,stamp);
+                if(old>=0){codec.releaseOutputBuffer(old,false);skipped++;}
+            }else present(id,stamp);
         }
+    }
+    private void present(int id,long stamp){
+        if(pending)skipped++;
+        lastOutput=stamp;
+        codec.releaseOutputBuffer(id,stamp*1000L);
+        pending=true;
     }
     synchronized void decode(byte[] b)throws Exception{
         if(b.length<=94)return;
@@ -87,6 +97,14 @@ final class Player {
     synchronized byte[] update(float[] matrix){
         if(codec==null)return null;
         drain();
+        if(pacer.enabled()){
+            long now=System.nanoTime()/1000;
+            while(pacer.stale(now)){codec.releaseOutputBuffer(pacer.pop(),false);skipped++;}
+            if(pacer.ready(now)){
+                long stamp=pacer.stamp();
+                present(pacer.pop(),stamp);
+            }
+        }
         if(!pending)return null;
         texture.updateTexImage();
         long stamp=texture.getTimestamp();

@@ -421,7 +421,7 @@ public final class Lumen extends Activity {
         btn(hint,76,395,428,97,enteringIP?purple:slate,()->{if(manual)enteringIP=true;});
         btn(manual?"自动":hosts.size()>1?"切换":"手动",518,395,184,97,slate,this::next);
         if(p2p){
-            label("无线直连",76,560,33,ink,true);
+            label(t("无线直连")+(direct.frequency>0?"   ·   "+direct.frequency+" MHz":""),76,560,33,ink,true);
             label("Mac 加入上方网络后，启动直连主机。",76,624,30,muted,false);
         }else{
             label("局域网配对码",76,551,30,muted,false);

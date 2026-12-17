@@ -62,24 +62,38 @@ final class Direct {
                 manager.requestGroupInfo(channel,g->{
                     if(generation!=id)return;
                     if(g!=null){fail("已有直连组在使用，请先结束原连接");return;}
-                    create(id,true);
+                    create(id,0);
                 });
             }catch(RuntimeException e){fail("系统拒绝建立直连网络");}
         });
     }
-    void create(int id,boolean five){
+    // A band request can fail even on a headset associated to 5 GHz.
+    // Ask for individual channels next. Never override platform radio policy.
+    static WifiP2pConfig config(String name,String secret,int attempt){
+        WifiP2pConfig.Builder b=new WifiP2pConfig.Builder().setNetworkName(name)
+            .setPassphrase(secret).enablePersistentMode(false);
+        switch(attempt){
+            case 0:b.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ);break;
+            case 1:b.setGroupOperatingFrequency(5220);break; // channel 44
+            case 2:b.setGroupOperatingFrequency(2437);break; // channel 6
+            default:b.setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_AUTO);
+        }
+        return b.build();
+    }
+    void create(int id,int attempt){
+        if(id!=generation||ended||channel==null)return;
         try{
-            WifiP2pConfig config=new WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(password)
-                .setGroupOperatingBand(five?WifiP2pConfig.GROUP_OWNER_BAND_5GHZ:WifiP2pConfig.GROUP_OWNER_BAND_AUTO)
-                .enablePersistentMode(false).build();
-            manager.createGroup(channel,config,new WifiP2pManager.ActionListener(){
+            manager.createGroup(channel,config(ssid,password,attempt),new WifiP2pManager.ActionListener(){
                 public void onSuccess(){if(id==generation){owned=true;inspect(id,28);}}
                 public void onFailure(int n){
                     if(id!=generation)return;
-                    if(five){create(id,false);return;}
+                    if(attempt<3){handler.postDelayed(()->create(id,attempt+1),120);return;}
                     fail(Language.t("无法建立直连组，请打开 Wi-Fi 后重试  ·  ")+n);
                 }
             });
+        }catch(IllegalArgumentException e){
+            if(attempt<3)create(id,attempt+1);
+            else fail("系统不允许创建网络，请检查附近设备权限");
         }catch(RuntimeException e){Log.w("Lumen","P2P "+e.getClass().getSimpleName());fail("系统不允许创建网络，请检查附近设备权限");}
     }
     void inspect(int id,int remaining){
@@ -109,19 +123,31 @@ final class Direct {
         });
     }
     void stop(){handler.post(this::stopNow);}
+    // A group can still be starting when its first remove request is rejected.
+    // Only retry while this channel still owns the original named group.
+    static void release(WifiP2pManager manager,WifiP2pManager.Channel old,String name,Handler handler,int retries){
+        try{
+            manager.requestGroupInfo(old,g->{
+                if(g==null||!g.isGroupOwner()||!name.equals(g.getNetworkName())){old.close();return;}
+                try{
+                    manager.removeGroup(old,new WifiP2pManager.ActionListener(){
+                        public void onSuccess(){old.close();}
+                        public void onFailure(int n){
+                            if(retries>0)handler.postDelayed(()->release(manager,old,name,handler,retries-1),300);
+                            else old.close();
+                        }
+                    });
+                }catch(RuntimeException e){old.close();}
+            });
+        }catch(RuntimeException e){old.close();}
+    }
     void stopNow(){
         generation++;
         WifiP2pManager.Channel old=channel;
         channel=null;
         if(old!=null){
-            try{
-                if(owned){
-                    manager.removeGroup(old,new WifiP2pManager.ActionListener(){
-                        public void onSuccess(){old.close();}
-                        public void onFailure(int n){old.close();}
-                    });
-                }else old.close();
-            }catch(Exception ignored){old.close();}
+            if(owned)release(manager,old,ssid,handler,2);
+            else old.close();
         }
         owned=false;frequency=0;
     }

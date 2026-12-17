@@ -6,6 +6,8 @@ mkdir -p "$tmp"
 bash Tests/fixture.sh
 javac --release 11 -encoding UTF-8 -d "$tmp" Quest/GameMenu.java Tests/GameMenuTest.java
 java -ea -cp "$tmp" studio.lumen.bridge.GameMenuTest
+javac --release 11 -encoding UTF-8 -d "$tmp" Quest/DesktopPacer.java Tests/DesktopPacerTest.java
+java -ea -cp "$tmp" studio.lumen.bridge.DesktopPacerTest
 clang++ -std=c++17 -IVendor Tests/Hands.cpp -o "$tmp/Hands"
 "$tmp/Hands"
 clang++ -std=c++17 -IVendor Tests/SpatialMath.cpp -o "$tmp/SpatialMath"

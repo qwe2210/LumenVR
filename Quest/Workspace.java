@@ -12,9 +12,9 @@ final class Workspace {
     final Lumen ui;
     Player player;
     int access,mode;
-    long lastPresentation,maxGap;
-    int stalls;
-    boolean smooth=true,reopening;
+    long lastPresentation,maxGap,lastArrival,maxArrival;
+    int stalls,lateArrivals;
+    boolean smooth,reopening;
     boolean ack,limited,requested,control,audio,visible,shift,symbols,secondary,mouseDrag;
     String id="";
     final float[] matrix=new float[16];
@@ -26,7 +26,7 @@ final class Workspace {
     void open(){
         if(requested)return;
         if(access==0){ui.note="请先在 Mac 上开启桌面共享";return;}
-        smooth=ui.getPreferences(0).getBoolean("smoothDirect",true);
+        smooth=ui.getPreferences(0).getBoolean("smoothDirect",false);
         requested=true;start=SystemClock.elapsedRealtime();
         ui.note="正在打开桌面…";ui.link.request("desktop","ack",true,"smooth",smooth,"mhz",ui.p2p?ui.direct.frequency:0);
     }
@@ -39,8 +39,9 @@ final class Workspace {
         audio=m.optBoolean("audio");ack=m.optBoolean("ack");limited=m.optBoolean("limited");
         if(audio)ui.quiet();
         if(ui.wifi)ui.direct.interactive(true);
-        lastPresentation=maxGap=0;stalls=0;
+        lastPresentation=maxGap=lastArrival=maxArrival=0;stalls=lateArrivals=0;
         player.reset();player.eye=w;player.height=h;player.desktop=true;
+        player.pacer.reset(limited,m.optBoolean("smooth"));
         aspect=m.optInt("sourceWidth",w)/(float)Math.max(1,m.optInt("sourceHeight",h));
         if(aspect<.1f||aspect>10)aspect=w/(float)h;
         mode=0;recenter++;ui.dirty=true;
@@ -55,6 +56,7 @@ final class Workspace {
         if(audio)ui.quiet();
         audio=false;ui.dirty=true;ui.note="";ui.hits.clear();
         if(player!=null)player.reset();
+        Log.i("Lumen","Desktop arrival gaps over 80ms="+lateArrivals+" max="+maxArrival);
         Log.i("Lumen","Desktop gaps over 80ms="+stalls+" max="+maxGap);
         Log.i("Lumen","Desktop closed");
     }
@@ -62,6 +64,13 @@ final class Workspace {
         synchronized(ui){
             if(ui.link!=src||id.isEmpty()||player==null)return;
             try{
+                long now=SystemClock.elapsedRealtime();
+                if(lastArrival!=0){
+                    long gap=now-lastArrival;
+                    if(gap>80)lateArrivals++;
+                    maxArrival=Math.max(maxArrival,gap);
+                }
+                lastArrival=now;
                 player.decode(buf);
                 if(ack&&buf.length>=9){
                     byte[] receipt=new byte[10];receipt[0]=8;
@@ -146,7 +155,7 @@ final class Workspace {
         ui.dirty=false;ui.hits.clear();ui.bitmap.eraseColor(Color.TRANSPARENT);
         ui.box(0,0,1440,mode==0?108:mode==1?456:704,28,ui.deep);
         ui.label(player.eye+" × "+player.height,28,46,28,ui.ink,true);
-        ui.label(Language.t(control?"允许控制":"仅查看")+(limited?" · 2.4G":""),28,84,22,ui.mint,false);
+        ui.label(Language.t(control?"允许控制":"仅查看")+(limited&&ui.direct.frequency>0?" · 2.4G":""),28,84,22,ui.mint,false);
         ui.btn("屏幕",264,14,177,80,mode==1?ui.mint:ui.slate,()->mode=mode==1?0:1);
         if(control){
             ui.btn("键盘",451,14,172,80,mode==2?ui.mint:ui.slate,()->mode=mode==2?0:2);
