@@ -6,6 +6,8 @@
 
 Run a compatible **macOS VR application** on a Mac and stream its stereo view and audio to Meta Quest 3. Start in a room rendered on the headset, open an approved application or browse a folder you chose on the Mac. The host leaves the system VR runtime unchanged. The current app interface is in Simplified Chinese.
 
+**How Lumen VR was built.** OpenAI Codex wrote most of the project's original code, tests and documentation. **qwe2210** defined the requirements, made product decisions and tested the experience on a Mac and Quest 3. Feedback from those hands-on sessions guided subsequent revisions.
+
 > Check that your game has a macOS build with an accessible OpenXR or OpenVR path before installing. Lumen does not run Windows executables, translate DirectX, provide the full SteamVR service or convert flat games into VR. Games are separate downloads.
 
 ## What works
