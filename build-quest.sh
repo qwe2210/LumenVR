@@ -15,13 +15,17 @@ done
 mkdir -p "$out" "$dest"
 tmp="$(mktemp -d "$out/android.XXXXXXXX")"
 mkdir -p "$tmp/lib/arm64-v8a" "$tmp/classes"
-"$bin/aarch64-linux-android29-clang++" -std=c++17 -O3 -shared -fPIC -static-libstdc++ -fvisibility=hidden -IVendor -Wl,-z,max-page-size=16384 -Wl,--no-undefined Quest/Main.cpp -LVendor -lopenxr_loader -llog -ljnigraphics -lEGL -lGLESv3 -o "$tmp/lib/arm64-v8a/liblumen.so"
+"$bin/aarch64-linux-android29-clang++" -std=c++17 -O3 -shared -fPIC -static-libstdc++ -fvisibility=hidden -IVendor -Wl,-z,max-page-size=16384 -Wl,--no-undefined Quest/Main.cpp -LVendor -lopenxr_loader -llog -landroid -ljnigraphics -lEGL -lGLESv3 -o "$tmp/lib/arm64-v8a/liblumen.so"
 "$bin/llvm-strip" "$tmp/lib/arm64-v8a/liblumen.so"
 cp Vendor/libopenxr_loader.so "$tmp/lib/arm64-v8a/"
 javac --release 11 -encoding UTF-8 -classpath "$jar" -d "$tmp/classes" Quest/*.java
 "$bt/d8" --min-api 29 --lib "$jar" --output "$tmp" "$tmp"/classes/studio/lumen/bridge/*.class
 "$bt/aapt2" compile --dir Quest/res -o "$tmp/res.zip"
 python3 Licenses/bundle.py "$tmp/lumen-assets/licenses"
+mkdir -p "$tmp/lumen-assets/rooms"
+cp Quest/Environments/*.{room,jpg} "$tmp/lumen-assets/rooms/"
+cp Artwork/Coast.png "$tmp/lumen-assets/coast.png"
+cp Quest/res/drawable/lumen.png "$tmp/lumen-assets/brand.png"
 "$bt/aapt2" link "$tmp/res.zip" -I "$jar" --manifest Quest/AndroidManifest.xml -A "$tmp/lumen-assets" -o "$tmp/plain.apk"
 (cd "$tmp";zip -q plain.apk classes.dex lib/arm64-v8a/*.so)
 "$bt/zipalign" -f -P 16 4 "$tmp/plain.apk" "$tmp/aligned.apk"

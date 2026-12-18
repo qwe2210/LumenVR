@@ -124,6 +124,8 @@ final class Hub {
     private let desktopEvents=DispatchQueue(label:"Lumen.desktop.events")
     private var desktop:DesktopSession?,grant=DesktopAccess.off,quality=DesktopQuality.automatic,desktopAudio=true
     private var liveGame:Game?
+    var cards=[Message]()
+    var started:((URL)->Void)?
     var refresh=90,adaptive=true
     var shared:((DesktopAccess,Bool)->Void)?
     var desktopMeter:((String)->Void)?
@@ -341,6 +343,7 @@ final class Hub {
         defer {detach(active,identity)}
         var welcome:Message=["op":"home","name":Host.current().localizedName ?? "Mac","root":"","desktop":true]
         welcome["games"]=games.map{title($0)}
+        if cards.count==games.count {welcome["cards"]=cards}
         welcome["profiles"]=games.map{policy($0).json}
         if let game=active {welcome["resume"]=game.index}
         welcome["mbps"]=mbps
@@ -418,6 +421,7 @@ final class Hub {
                         sink.send(4,pcm)
                     } : nil
                     let game=try Game(binary,resources.appendingPathComponent("runtime.json"),demo,sound:sound,capture:capture,mbps:profile.cap,eye:profile.eye,trace:profile.trace,hz:hz,monitoring:metrics,feed:sink)
+                    started?(binary)
                     game.index=id;game.adaptive=profile.adaptive
                     state.withLock{liveGame=game;sink.attach(channel)}
                     stats?(name,0,0,0,"正在启动")

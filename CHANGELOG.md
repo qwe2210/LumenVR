@@ -2,6 +2,13 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+## 1.8 preview · Unreleased
+
+- Give the Mac window and Quest room matching desktop cards, quick launch and favorites. Add custom cover thumbnails, a Mac menu bar control and a recent FPS graph.
+- Add Blender interiors with baked light, a minimal background and optional compositor passthrough. Add panel dragging, two-hand scaling, direct touch, focus feedback and desktop sliders on a fading toolbar.
+- Simplify the in-game menu. Keep elapsed time and FPS visible, move diagnostics into settings and confirm before ending a game. Show connection stages and recovery time. Hide direct network passwords until explicitly revealed.
+- 统一两端首页、桌面入口、常用应用、收藏和自定义封面。Mac 新增菜单栏控制和帧率曲线。Quest 新增两套烘焙光照房间、极简背景和系统透视，支持面板拖动、双手缩放、近距离触摸、焦点反馈和自动淡出的桌面工具栏。精简游戏菜单，保留退出确认，增加连接阶段与恢复倒计时，默认隐藏直连密码。
+
 ## 1.7 preview · Unreleased
 
 - Add an optional Mac desktop in the room and game menu, with a curved virtual display, system audio, pointer control, a virtual keyboard and per-connection permissions. Retire folder sharing.

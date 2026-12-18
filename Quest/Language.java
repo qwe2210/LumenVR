@@ -7,6 +7,8 @@ final class Language {
     static String t(String text){
         if(!english)return text;
         switch(text){
+            case "正在验证连接…":return "Verifying connection…";
+            case "正在加载应用库…":return "Loading your library…";
             case "平稳 36 FPS":return "Steady 36 FPS";
             case "优先 60 FPS":return "Prefer 60 FPS";
             case "LumenVR · 版权声明":return "LumenVR copyright";
@@ -174,6 +176,29 @@ final class Language {
             case "回车":return "Enter";
             case "请在 Mac 游戏库里添加游戏并重新连接":return "Add a game on Mac and reconnect.";
             case "启动失败，请在 Mac 上检查游戏":return "Launch failed. Check the game on Mac.";
+            case "暮光山居":return "Twilight lodge";
+            case "现代公寓":return "City loft";
+            case "极简空间":return "Minimal";
+            case "混合现实":return "Passthrough";
+            case "系统透视暂不可用":return "Passthrough is unavailable.";
+            case "共享已关闭":return "Sharing off";
+            case "已收藏":return "Favorite";
+            case "启动串流":return "Start stream";
+            case "上次运行":return "Last used";
+            case "在虚拟屏幕中打开":return "Open on a virtual screen";
+            case "常用应用":return "Quick launch";
+            case "全部应用":return "All apps";
+            case "尚未添加应用":return "No apps yet";
+            case "应用库":return "Library";
+            case "空间环境":return "Environment";
+            case "界面提示音":return "Interface sounds";
+            case "语言":return "Language";
+            case "断开后可以重新选择连接方式":return "Disconnect to choose another connection method.";
+            case "等待视频":return "Waiting for video";
+            case "正在协商刷新率":return "Setting refresh rate";
+            case "性能面板":return "Performance panel";
+            case "正在恢复游戏":return "Reconnecting to game";
+            case "拖动边框调整大小":return "Drag the edge to resize";
             default:return text;
         }
     }

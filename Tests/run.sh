@@ -14,6 +14,8 @@ clang++ -std=c++17 -IVendor Tests/SpatialMath.cpp -o "$tmp/SpatialMath"
 "$tmp/SpatialMath"
 clang++ -std=c++17 -IVendor Tests/Screen.cpp -o "$tmp/Screen"
 "$tmp/Screen"
+clang++ -std=c++17 -IVendor Tests/Manipulation.cpp -o "$tmp/Manipulation"
+"$tmp/Manipulation"
 python3 Tests/spatial.py
 for name in DesktopTest GameTest; do
   swiftc -O -module-cache-path "$(cd "$tmp" && pwd -P)/modules" Host/{Beacon,Desktop,StreamPolicy,Link,Hub,Sound}.swift "Tests/$name.swift" -o "$tmp/$name"

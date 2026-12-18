@@ -76,6 +76,7 @@ final class Link extends Thread {
             DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream(),131072));
             out=new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
             reason="请检查两端的连接模式，并将两端更新至同一版本";
+            ui.progress(this,"正在验证连接…");
             Handshake exchange=new Handshake(in,out,mode,credential);
             key=exchange.key;
             byte[] hello=null;
@@ -98,6 +99,7 @@ final class Link extends Thread {
                 byte[] blob=new byte[length]; in.readFully(blob);
                 byte[] packet=crypt(blob,1,n);
                 reason=mode==Handshake.LAN?"连接已断开，请输入新配对码":"连接已断开，请重新连接";
+                if(n==0)ui.progress(this,"正在加载应用库…");
                 if(packet[0]==1)ui.message(this,new JSONObject(new String(packet,1,packet.length-1,"UTF-8")));
                 if(packet[0]==5)ui.haptic(this,packet);
                 if(packet[0]==6)ui.workspace.video(this,packet);

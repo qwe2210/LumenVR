@@ -23,76 +23,6 @@ struct Mesh{
             quad(center+a*hole,center+a*r,center+b*r,center+b*hole,color);
         }
     }
-    void room(){
-        V wood{.46,.30,.27},night{.105,.145,.22},gold{1,.72,.42},mint{.42,.97,.85};
-        std::mt19937 rng(86);auto randf=[&](){return float(rng()%10000)/10000;};
-        auto around=[](float a,float r,float y){return V{sinf(a)*r,y,-cosf(a)*r};};
-        for(int i=0;i<64;i++){
-            float a=i*.09817477f,b=(i+1)*.09817477f;
-            V p=around(a,60,-4),q=around(b,60,-4),u=around(a,60,30),v=around(b,60,30);
-            V low{.96f,.53f,.47f},hi{.095f,.125f,.29f};
-            low=low*(.67f+.33f*cosf(a));V right=V{.96f,.53f,.47f}*(.67f+.33f*cosf(b));
-            data.insert(data.end(),{{p,low},{q,right},{u,hi},{u,hi},{q,right},{v,hi}});
-            tri(u,v,{0,70,0},hi);
-        }
-        disc({-14,10,-32},3.4,{1,.85,.66},true);
-        disc({-14,10,-32.1},4.2,{1,.72,.6},true,4.14);
-        for(int i=0;i<820;i++){
-            V p=around(randf()*6.283,35,randf()*28+4);float r=randf()*.054f+.016f;
-            V t={-p.z/35,0,p.x/35};
-            V up={0,r,0};quad(p+t*r,p+up,p-t*r,p-up,{1,.92,.82});
-        }
-        for(int j=0;j<3;j++){
-            float r=29-j*7;
-            V col[]={{.43,.34,.54},{.255,.27,.46},{.14,.20,.34}};
-            for(int i=0;i<64;i++){
-                float a=i*.09817477f;
-                V l=around(a-.108,r,-4),u=around(a,r,randf()*(6-j*1.6f)+1-j*1.2f),k=around(a+.115,r,-4),m=around(a,r-2,-4);
-                tri(l,u,m,col[j]);tri(m,u,k,col[j]*.79f);
-            }
-        }
-        box({0,-1.69,0},{9,.18,9},night);
-        for(int i=0;i<32;i++)box({i*.28f-4.34f,-1.60,0},{.274f,.025,9},wood*(.62f+randf()*.1f));
-        disc({0,-1.575,0},2.68,{.135,.24,.31});disc({0,-1.57,0},2.52,{.38,.54,.56},false,2.50);
-        disc({0,-1.569,0},2.43,{.38,.54,.56},false,2.42);
-        for(int i=0;i<4;i++){
-            float s=i<2?1:-1;bool x=i%2;
-            auto p=[=](float a,float y){return x?V{a,y,s*4.25f}:V{s*4.25f,y,a};};
-            auto size=[=](float l,float h,float w){return x?V{l,h,w}:V{w,h,l};};
-            box(p(0,-1.21),size(8.7,.78,.28),night);
-            box(p(0,-.8),size(8.7,.07,.45),wood);
-            box(p(0,-.87),size(8.7,.02,.4),gold);
-            for(float b:{-4.19f,-2.62f,2.62f,4.19f})box(p(b,.24),size(.115,3.8,.115),night*.7f);
-            box(p(0,1.95),size(8.7,.32,.5),night);
-            box(p(0,1.80),size(8.7,.026,.55),gold);
-        }
-        box({0,2.15,0},{8.9,.26,8.9},night);
-        for(int i=0;i<16;i++)box({i*.56f-4.2f,2,0},{.08,.12,8.8},wood);
-        disc({0,1.81,0},2.16,gold,false,2.1);disc({0,1.81,0},2.4,gold,false,2.38);
-        // Low sofa, cushions, shelves, lamp and planters.
-        for(int i=0;i<3;i++){
-            float z=i-1;
-            box({-3.24,-1.31,z},{1,.44,.99},{.18,.34,.46});
-            box({-3.62,-.91,z},{.25,.78,.99},{.21,.38,.48});
-            box({-3.21,-1.04,z},{.83,.19,.98},{.32,.54,.59});
-            if(i!=1)box({-3.34,-.76,z},{.29,.43,.48},{.94,.52,.36});
-        }
-        box({3.62,-1.14,0},{.76,.86,3.85},wood);
-        for(int i=0;i<19;i++){float h=.3f+randf()*.3f;box({3.56f,-.71f+h/2,i*.095f-.5f},{.4,h,.088},{.38f+randf()*.44f,.42f,.5f});}
-        for(float s:{-1.f,1.f}){
-            box({s*2.7f,-1.26,-3.3},{.54,.66,.54},{.82,.61,.49});
-            for(int i=0;i<55;i++){
-                V a={s*2.7f,-.94f,-3.3f},b=a+around(randf()*6.28,randf()*.56f,randf()*.89f+.17f);
-                V t=(a+b)*.5f;
-                tri(a,t+V{.135f,.16f,0},b,V{.15,.62,.48}*(randf()*.54f+.44f));
-            }
-            box({s*3.35f,.86,-2.12},{.024,2.22,.024},night);
-            box({s*3.35f,-.18,-2.12},{.45,.42,.45},gold);
-        }
-        box({0,-1.17,3.78},{4,.84,.72},wood);
-        for(int i=0;i<3;i++)box({i*1.3f-1.3f,-1.17,3.4},{1.26,.74,.05},night);
-        box({0,-.72,3.78},{4,.028,.75},mint);
-    }
 };
 static GLuint shader(GLenum kind,const char *src){
     auto s=glCreateShader(kind);glShaderSource(s,1,&src,nullptr);glCompileShader(s);
@@ -101,12 +31,15 @@ static GLuint shader(GLenum kind,const char *src){
 }
 static GLuint program(const char *vs,const char *fs){
     GLuint p=glCreateProgram();glAttachShader(p,shader(GL_VERTEX_SHADER,vs));glAttachShader(p,shader(GL_FRAGMENT_SHADER,fs));glLinkProgram(p);
-    GLint ok;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok)throw 2;return p;
+    GLint ok;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok){char log[2048];glGetProgramInfoLog(p,sizeof log,nullptr,log);LOG("Shader link %s",log);throw 2;}return p;
 }
+#include "Environment.h"
 struct Painter{
-    GLuint prog,screen,backdrop,scene,vbo,canvas,movie,desktop,depth,fbo;
+    Environment environment;
+    float panelAlpha=1,toolbarAlpha=1;
+    GLuint prog,screen,backdrop,vbo,canvas,movie,desktop,depth,fbo;
     float deskMatrix[16]{};
-    int count,w,h;
+    int w,h;
     void init(int width,int height){
         w=width;h=height;
         prog=program(R"(#version 300 es
@@ -127,12 +60,12 @@ precision highp float;in vec3 tint;out vec4 col;
 uniform samplerExternalOES workspace;
 uniform mat4 deskMatrix;
 uniform sampler2D panel;
-uniform float opacity, light;
+uniform float opacity, light,toolbar;
 void main(){
     if(tint.z < -1.5)col=texture(workspace,(deskMatrix*vec4(tint.x,1.-tint.y,0.,1.)).xy);
-    else if(tint.z<0.){col=texture(panel,tint.xy);if(col.a<.5)discard;}
+    else if(tint.z<0.){col=texture(panel,tint.xy);if(col.a<.01)discard;}
     else col=vec4(tint,1.);
-    col.rgb*=light;col.a*=opacity;
+    col.rgb*=light;col*=opacity;if(tint.z<0.&&tint.z> -1.5)col*=toolbar;
 })");
         screen=program(R"(#version 300 es
 out vec2 uv;
@@ -189,9 +122,6 @@ void main(){
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        Mesh m;m.room();count=m.data.size();
-        glGenBuffers(1,&scene);glBindBuffer(GL_ARRAY_BUFFER,scene);
-        glBufferData(GL_ARRAY_BUFFER,m.data.size()*sizeof(Vertex),m.data.data(),GL_STATIC_DRAW);
         glGenBuffers(1,&vbo);glGenFramebuffers(1,&fbo);
         glGenRenderbuffers(1,&depth);glBindRenderbuffer(GL_RENDERBUFFER,depth);
         glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,w,h);
@@ -216,7 +146,7 @@ void main(){
         glBindFramebuffer(GL_FRAMEBUFFER,fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,target,0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);
-        glViewport(0,0,viewWidth,viewHeight);glClearColor(.08,.11,.22,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        glViewport(0,0,viewWidth,viewHeight);glClearColor(0,0,0,playing||environment.mode!=3?1:0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         if(playing){
             GLuint pipeline=background?backdrop:screen;
             glDisable(GL_DEPTH_TEST);glUseProgram(pipeline);
@@ -235,7 +165,7 @@ void main(){
             glDrawArrays(GL_TRIANGLES,0,3);
         }
         if(!playing||background||!hud.data.empty()){
-            glEnable(GL_DEPTH_TEST);glUseProgram(prog);
+            glEnable(GL_DEPTH_TEST);if(!playing)environment.draw(eye,roomLight);glUseProgram(prog);
             auto p=eye.pose;auto q=inv(p).orientation;auto f=eye.fov;
             glUniform4f(glGetUniformLocation(prog,"f"),tanf(f.angleLeft),tanf(f.angleRight),tanf(f.angleDown),tanf(f.angleUp));
             glUniform4f(glGetUniformLocation(prog,"q"),q.x,q.y,q.z,q.w);
@@ -246,16 +176,15 @@ void main(){
             glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,canvas);
             glUniform1f(glGetUniformLocation(prog,"opacity"),1.f);
             glUniform1f(glGetUniformLocation(prog,"light"),roomLight);
-            if(!playing)draw(scene,count);
+            glUniform1f(glGetUniformLocation(prog,"toolbar"),toolbarAlpha);
+
             glClear(GL_DEPTH_BUFFER_BIT);
-            if(fade!=0.f){
-                glEnable(GL_BLEND);
-                glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
-                glUniform1f(glGetUniformLocation(prog,"opacity"),fabsf(fade));
-            }
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+            glUniform1f(glGetUniformLocation(prog,"opacity"),fade!=0.f?fabsf(fade):panelAlpha);
             glBindBuffer(GL_ARRAY_BUFFER,vbo);glBufferData(GL_ARRAY_BUFFER,hud.data.size()*sizeof(Vertex),hud.data.data(),GL_STREAM_DRAW);
             draw(vbo,hud.data.size());
-            if(fade!=0.f)glDisable(GL_BLEND);
+            glDisable(GL_BLEND);
         }
         glBindFramebuffer(GL_FRAMEBUFFER,0);glFlush();
     }

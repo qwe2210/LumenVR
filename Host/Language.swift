@@ -8,6 +8,23 @@ func L(_ original:String)->String {
     englishUI ? (englishLabels[original] ?? original):original
 }
 private let englishLabels:[String:String]=[
+    "主显示器":"Main display",
+    "显示与声音":"Display and audio",
+    "选择一张封面。缩略图会随应用库发到配对的头显。":"Choose a cover. A thumbnail will be sent to the paired headset with your library.",
+    "无法读取封面":"Cannot read cover image.",
+    "共享已关闭":"Sharing off",
+    "常用应用":"Quick launch",
+    "全部应用":"All apps",
+    "打开 Lumen":"Open Lumen",
+    "静音":"Mute",
+    "取消静音":"Unmute",
+    "启动主机":"Start host",
+    "退出 Lumen":"Quit Lumen",
+    "更换封面…":"Choose cover…",
+    "恢复应用图标":"Use application icon",
+    "收藏":"Favorite",
+    "可执行文件":"Executable",
+    "语言":"Language",
     "找不到 ADB，请安装 Android Platform Tools。":"Install Android Platform Tools to use ADB.",
     "未找到已授权的 USB 设备，请检查数据线和调试权限。":"No authorized USB headset. Check the cable and USB debugging.",
     "请先在 Quest 上安装 Lumen。":"Install Lumen on Quest first.",

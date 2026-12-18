@@ -12,7 +12,7 @@ struct Screen {
         float r=.5f*w/curve,a=2*s*curve;
         return {r*sinf(a),y,r*(1-cosf(a))};
     }
-    bool intersect(V o,V d,float& u,float& v,float& t) const {
+    bool intersect(V o,V d,float& u,float& v,float& t,float margin=0) const {
         if(curve<.001f){
             if(d.z>=-.001f)return false;
             t=-o.z/d.z;
@@ -26,6 +26,6 @@ struct Screen {
             u=.5f+atan2f(o.x+d.x*t,r-o.z-d.z*t)/(2*curve);
         }
         v=.5f-(o.y+t*d.y)/h;
-        return t>.01f&&t<9.f&&u>=0&&u<=1;
+        return t>.01f&&t<9.f&&u>=-margin&&u<=1+margin;
     }
 };

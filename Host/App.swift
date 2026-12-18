@@ -39,6 +39,12 @@ func adbUSB(_ pin:String,_ ip:String?)->String? {
 }
 
 final class Control:ObservableObject {
+    @Published var favorites=Set(UserDefaults.standard.stringArray(forKey:"favorites") ?? []){
+        didSet{UserDefaults.standard.set(Array(favorites),forKey:"favorites")}
+    }
+    @Published var recents=UserDefaults.standard.stringArray(forKey:"recents") ?? []{
+        didSet{UserDefaults.standard.set(recents,forKey:"recents")}
+    }
     @Published var mode=0
     var lan:Bool{mode != 0}
     var direct:Bool{mode == 2}
@@ -118,7 +124,7 @@ final class Control:ObservableObject {
     }
     func chooseGame(){
         let panel=NSOpenPanel();panel.allowedContentTypes=[.applicationBundle,.unixExecutable]
-        panel.prompt="添加游戏";panel.message="配对的 Quest 将可以启动你选择的程序。支持可信的 Mac OpenXR 或 OpenVR 应用。Intel 程序在 Apple 芯片上需要 Rosetta。"
+        panel.prompt=L("添加游戏");panel.message=L("配对的 Quest 将可以启动你选择的程序。支持可信的 Mac OpenXR 或 OpenVR 应用。Intel 程序在 Apple 芯片上需要 Rosetta。")
         panel.allowsMultipleSelection=true
         guard panel.runModal() == .OK else{return}
         for url in panel.urls {
@@ -155,6 +161,11 @@ final class Control:ObservableObject {
                     if on{self.issue=""}
                 }
             }
+            h.cards=cards()
+            h.started={ [weak self] url in DispatchQueue.main.async{
+                guard let self,self.generation==id else{return}
+                self.remember(url)
+            }}
             h.refresh=refresh;h.adaptive=adaptive
             h.desktopMeter={ [weak self] text in
                 DispatchQueue.main.async{
@@ -297,7 +308,7 @@ struct TitleOptions:View {
     }
 }
 struct Desk:View {
-    @StateObject private var model=Control()
+    @ObservedObject var model:Control
     @AppStorage("language") var language="system"
     var live:Bool{model.hub != nil}
     var detail:String{
@@ -307,21 +318,15 @@ struct Desk:View {
         return model.lan ? L("将两台设备连到同一网络，在头显选择这台主机并输入 6 位配对码。"):L("使用数据线连接 Quest，允许 USB 调试。启动后自动配对。")
     }
     var body:some View {
-        VStack(spacing:16){
-            HStack(spacing:12){
-                Image(systemName:"waveform.path.ecg.rectangle.fill").font(.system(size:25)).foregroundStyle(Color.sea)
-                Text("Lumen").font(.system(size:26,weight:.bold,design:.rounded))
-                Text("VR   /   STREAM").font(.system(size:11,weight:.semibold,design:.monospaced)).foregroundStyle(Color.mist)
+        HStack(spacing:0){
+            Rail(model:model)
+            VStack(spacing:16){
+            HStack{
+                Text([L("串流总览"),L("应用库"),L("Mac 桌面"),L("串流设置")][model.section]).font(.system(size:24,weight:.semibold))
                 Spacer()
-                ForEach(0..<4,id:\.self){section in
-                    Button{model.section=section}label:{
-                        Text([L("串流总览"),L("应用库"),L("Mac 桌面"),L("串流设置")][section]).font(.system(size:14,weight:.semibold))
-                            .padding(.horizontal,15).frame(height:34).foregroundStyle(section==model.section ? Color.sea:Color.mist)
-                            .background(section==model.section ? Color.sea.opacity(0.1):.clear).clipShape(Capsule())
-                    }.buttonStyle(.plain)
-                }
-            }.padding(.top,10)
-            Divider()
+                Circle().fill(model.online ? Color.sea:live ? Color.orange:Color.mist).frame(width:9,height:9)
+                Text(L(model.status)).lineLimit(1).foregroundStyle(Color.mist)
+            }.padding(.top,8)
             if model.section==0 {overview}
             if model.section==1 {library.id(language)}
             if model.section==2 {desktopPage}
@@ -351,8 +356,9 @@ struct Desk:View {
                         .foregroundStyle(live ? .white:Color.base).clipShape(RoundedRectangle(cornerRadius:13))
                 }.buttonStyle(.plain)
             }.frame(height:50)
-        }.padding(24).frame(width:910,height:686)
-        .background(LinearGradient(colors:[Color(rgb:0x111f2e),Color(rgb:0x0b121e)],startPoint:.topLeading,endPoint:.bottomTrailing))
+        }.padding(.horizontal,26).padding(.vertical,24)
+        }.frame(width:1060,height:719)
+        .background(LinearGradient(colors:[Color(rgb:0x293345),Color(rgb:0x111b2b)],startPoint:.topLeading,endPoint:.bottomTrailing))
         .preferredColorScheme(.dark).tint(.sea)
         .sheet(isPresented:$model.editing){NetworkEditor(model:model)}
         .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in
@@ -380,10 +386,8 @@ struct Desk:View {
                     HStack{
                         Text("Meta Quest 3").font(.system(size:24,weight:.bold,design:.rounded))
                         Spacer()
-                        Circle().fill(model.online ? Color.sea:live ? .orange:.mist).frame(width:7,height:7)
-                        Text(L(model.status)).font(.callout)
                     }
-                    Text(detail).foregroundStyle(Color.mist).lineLimit(1)
+                    Text(detail).foregroundStyle(Color.mist).lineLimit(2).fixedSize(horizontal:false,vertical:true)
                     if let request=model.request {
                         HStack{
                             Button(L("允许连接")){request.answer(true)}.buttonStyle(.borderedProminent)
@@ -411,6 +415,17 @@ struct Desk:View {
             if !model.current.isEmpty {
                 Text(String(format:"RTT  %.1f ms      VT  %.1f ms      Δ  %d",model.latency,model.encode,model.drops)).font(.body.monospaced()).foregroundStyle(Color.mist)
             }
+            if model.current.isEmpty && !model.sharing {
+                StartPanel(model:model)
+                HStack{
+                    Image(systemName:"speaker.wave.2")
+                    Slider(value:$model.volume,in:0...1).frame(width:128).disabled(!model.enabled)
+                    Toggle(L("头显音频"),isOn:$model.enabled).toggleStyle(.switch).controlSize(.small)
+                    Spacer()
+                    Text(model.profile.label+"   ·   "+String(model.refresh)+" Hz").foregroundStyle(Color.mist)
+                }
+            }else{
+            if model.sharing {Text(L("正在共享主屏幕")+"    "+model.desktopStats).foregroundStyle(Color.sea)}
             HStack(spacing:16){
                 VStack(alignment:.leading,spacing:12){
                     HStack{Label(L("视频传输"),systemImage:"chart.xyaxis.line").font(.headline);Spacer();Text(L("最近 30 秒")).foregroundStyle(Color.mist)}
@@ -437,6 +452,7 @@ struct Desk:View {
                     Text("48 kHz   /   Stereo   /   PCM 16-bit").font(.caption).foregroundStyle(Color.mist)
                 }.frame(maxWidth:.infinity,minHeight:172).panel()
             }
+            }
         }
     }
     func metric(_ val:String,_ unit:String)->some View {
@@ -445,24 +461,32 @@ struct Desk:View {
     var library:some View{
         VStack(alignment:.leading,spacing:14){
             HStack{
-                Text(L("VR 应用")).font(.title2.bold());Spacer()
+                Text("\(model.games.count)  "+L("VR 应用")).font(.headline);Spacer()
                 Button(L("添加应用…"),action:model.chooseGame).controlSize(.large).disabled(live)
             }
             Text(live ? L("请先停止主机再修改应用列表。"):L("支持 Mac OpenXR 和 OpenVR（实验性）。Intel 游戏需要 Rosetta 或 Intel Mac。")).foregroundStyle(Color.mist)
             ScrollView{
                 if model.games.isEmpty{Text(L("尚未添加应用")).foregroundStyle(Color.mist).padding(40)}
-                ForEach(model.games,id:\.self){url in
+                ForEach(model.sortedGames,id:\.self){url in
                     HStack(spacing:16){
                         let root=model.bundle(url)
-                        Image(nsImage:NSWorkspace.shared.icon(forFile:root.path)).resizable().frame(width:45,height:45)
+                        Menu{
+                            Button(L("更换封面…")){model.chooseCover(url)}
+                            Button(L("恢复应用图标")){model.clearCover(url)}
+                        }label:{Image(nsImage:model.art(url)).resizable().scaledToFit().frame(width:52,height:52).clipShape(RoundedRectangle(cornerRadius:12))}
+                        .menuStyle(.borderlessButton).fixedSize().disabled(live).help(L("更换封面…"))
+                        Button{model.favorite(url)}label:{
+                            Image(systemName:model.favorites.contains(Covers.id(url)) ? "star.fill":"star")
+                                .foregroundStyle(model.favorites.contains(Covers.id(url)) ? Color.sea:Color.mist)
+                        }.buttonStyle(.plain).disabled(live).help(L("收藏"))
                         VStack(alignment:.leading,spacing:5){
                             Text(root.deletingPathExtension().lastPathComponent).font(.headline)
-                            Text(root.path).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.mist)
+                            Text(root.pathExtension=="app" ? "macOS" : L("可执行文件")).foregroundStyle(Color.mist).help(root.path)
                         }
                         Spacer()
                         TitleOptions(url).disabled(live)
                         Button(L("开始串流")){if let i=model.games.firstIndex(of:url){model.hub?.command(String(i))}}.disabled(!model.online || !model.current.isEmpty)
-                        Button{model.games.removeAll{$0==url}}label:{Image(systemName:"minus.circle")}.disabled(live).help(L("从应用库移除"))
+                        Button{model.clearCover(url);model.favorites.remove(Covers.id(url));model.games.removeAll{$0==url}}label:{Image(systemName:"minus.circle")}.disabled(live).help(L("从应用库移除"))
                     }.panel()
                 }
             }.frame(height:336)
@@ -472,7 +496,7 @@ struct Desk:View {
     var desktopPage:some View{
         VStack(alignment:.leading,spacing:18){
             HStack{
-                Label(L("Mac 桌面"),systemImage:"display").font(.title2.bold())
+                Label(L("主显示器"),systemImage:"display").font(.headline)
                 Spacer()
                 if model.sharing {Text(model.desktopStats).font(.caption.monospaced()).foregroundStyle(Color.sea)}
                 Text(model.sharing ? L("正在共享主屏幕"):model.online ? L("头显已连接"):L("请先连接头显")).foregroundStyle(model.sharing ? Color.orange:.mist)
@@ -510,9 +534,9 @@ struct Desk:View {
     var settings:some View{
         VStack(alignment:.leading,spacing:16){
             HStack{
-                Text(L("串流设置")).font(.title2.bold())
+                Text(L("显示与声音")).font(.headline)
                 Spacer()
-                Picker("Language",selection:$language){
+                Picker(L("语言"),selection:$language){
                     Text(L("系统语言")).tag("system");Text("English").tag("en");Text("简体中文").tag("zh")
                 }.frame(width:250)
             }
@@ -614,13 +638,14 @@ struct NetworkEditor:View {
 }
 final class AppDelegate:NSObject,NSApplicationDelegate{
     func applicationDidFinishLaunching(_ notification:Notification){NSApp.setActivationPolicy(.regular);NSApp.activate(ignoringOtherApps:true)}
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
 }
 @main struct Lumen:App {
     @AppStorage("language") var language="system"
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @StateObject private var model=Control()
     var body:some Scene {
-        Window("Lumen VR",id:"main"){Desk()}.windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
+        Window("Lumen VR",id:"main"){Desk(model:model)}.windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
             .commands {
                 CommandGroup(after: .appInfo) {
                     Button(L("许可证与第三方声明…")) {
@@ -631,5 +656,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
                     }
                 }
             }
+        MenuBarExtra("Lumen",systemImage:model.sharing ? "display.and.arrow.down":"visionpro"){
+            StatusCommands(model:model).id(language)
+        }
     }
 }

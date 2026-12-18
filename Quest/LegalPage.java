@@ -65,7 +65,7 @@ final class LegalPage {
     }
 
     void back(Lumen ui) {
-        if (selected < 0) ui.page = ui.online ? "home" : "pair";
+        if (selected < 0) ui.page = "preferences";
         selected = -1;
         lines.clear();
     }

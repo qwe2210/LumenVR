@@ -21,7 +21,9 @@ final class Workspace {
     float width=2.15f,distance=1.75f,lift=.04f,curve=.32f,offset,aspect;
     int recenter,held;
     float x=.5f,y=.5f;
-    long nextWheel,mouseUntil,start;
+    long nextWheel,mouseUntil,start,toolbarUntil;
+    float toolbarAlpha=1;
+    int sliding=-1;
     Workspace(Lumen ui){this.ui=ui;}
     void open(){
         if(requested)return;
@@ -44,7 +46,7 @@ final class Workspace {
         player.pacer.reset(limited,m.optBoolean("smooth"));
         aspect=m.optInt("sourceWidth",w)/(float)Math.max(1,m.optInt("sourceHeight",h));
         if(aspect<.1f||aspect>10)aspect=w/(float)h;
-        mode=0;recenter++;ui.dirty=true;
+        sliding=-1;toolbarUntil=SystemClock.elapsedRealtime()+3500;toolbarAlpha=1;mode=0;recenter++;ui.dirty=true;
         Log.i("Lumen","Desktop "+w+"x"+h+" control="+control+" audio="+audio+" paced="+ack+" limited="+limited+" smooth="+m.optBoolean("smooth"));
     }
     void close(boolean notify){
@@ -102,8 +104,11 @@ final class Workspace {
         if(!visible)return 0;
         System.arraycopy(matrix,0,result,0,16);
         result[16]=width;result[17]=width/aspect;result[18]=distance;result[19]=lift;
-        result[20]=offset;result[21]=curve;result[22]=mode==0?108:mode==1?456:704;
+        result[20]=offset;result[21]=curve;result[22]=mode==0?120:mode==1?512:704;
         result[23]=recenter;
+        long remaining=toolbarUntil-SystemClock.elapsedRealtime();
+        toolbarAlpha=mode!=0?1:Math.max(0,Math.min(1,remaining/250f));
+        result[24]=toolbarAlpha;
         return 1;
     }
     void point(float u,float v,int button,int scroll){
@@ -135,44 +140,63 @@ final class Workspace {
         return true;
     }
     void key(String k){if(control&&visible)ui.link.request("input","id",id,"key",k);}
-    void change(int i,int delta){
-        if(i==0)width=Math.max(.85f,Math.min(3.6f,width+delta*.15f));
-        if(i==1)distance=Math.max(1.05f,Math.min(3.8f,distance+delta*.15f));
-        if(i==2)curve=Math.max(0,Math.min(1.1f,curve+delta*.16f));
-        if(i==3)offset=Math.max(-1.3f,Math.min(1.3f,offset+delta*.12f));
-        if(i==4)lift=Math.max(-.9f,Math.min(1.2f,lift+delta*.1f));
+    static final float[] lo={.68f,.48f,0,-1.3f,-.95f},hi={3.6f,3.8f,1.10f,1.3f,1.2f};
+    float clamp(int i,float v){return Math.max(lo[i],Math.min(hi[i],v));}
+    void place(float w,float d,float a,float b){
+        if(!visible||!Float.isFinite(w+d+a+b))return;
+        width=clamp(0,w);distance=clamp(1,d);offset=clamp(3,a);lift=clamp(4,b);
+        if(mode==1)ui.dirty=true;
+        toolbarUntil=SystemClock.elapsedRealtime()+2200;
     }
-    void row(String name,int i,String value,int a,int b){
-        ui.label(name,a,b+46,30,ui.ink,true);
-        ui.btn("−",a+232,b,88,68,ui.slate,()->change(i,-1));
-        ui.label(value,a+343,b+44,28,ui.mint,true);
-        ui.btn("+",a+505,b,88,68,ui.slate,()->change(i,1));
+    void range(int i,int px){
+        int left=i%2==0?65:766;
+        float value=clamp(i,lo[i]+(hi[i]-lo[i])*(px-left)/553f);
+        if(i==0)width=value;
+        if(i==1)distance=value;
+        if(i==2)curve=value;
+        if(i==3)offset=value;
+        if(i==4)lift=value;
+        ui.dirty=true;
     }
-    String meters(float v){return String.format(Locale.ROOT,"%.2f m",v);}
-    Bitmap panel(int x,int y,boolean click){
-        if(click&&!ui.dirty)for(Lumen.Hit hit:ui.hits)if(hit.r.contains(x,y)){hit.action.run();ui.dirty=true;break;}
+    void row(String name,int i,float value){
+        int left=i%2==0?65:766,y=168+i/2*114;
+        int n=(int)(553*(value-lo[i])/(hi[i]-lo[i]));
+        ui.label(name,left,y+14,30,ui.ink,true);
+        ui.label(i==2?Math.round(curve*360/Math.PI)+"°":String.format(Locale.ROOT,"%.2f m",value),left+424,y+14,27,ui.mint,true);
+        ui.box(left,y+47,553,12,6,0xff586c83);
+        ui.box(left,y+47,n,12,6,ui.mint);
+        ui.paint.setColor(ui.mint);ui.c.drawCircle(left+n,y+53,19,ui.paint);
+        RectF r=new RectF(left-23,y+17,left+576,y+96);
+        ui.studio.bind(r,()->sliding=i);
+        ui.studio.hover(r,19);
+    }
+    Bitmap panel(int x,int y,boolean click,boolean down){
+        if(y>=0)toolbarUntil=SystemClock.elapsedRealtime()+2900;
+        if(!down)sliding=-1;
+        if(!ui.dirty&&sliding<0)ui.studio.before(x,y,click&&toolbarAlpha>.25f);
+        if(sliding>=0&&down&&x>=0)range(sliding,x);
         if(!visible||!ui.dirty)return null;
         ui.dirty=false;ui.hits.clear();ui.bitmap.eraseColor(Color.TRANSPARENT);
-        ui.box(0,0,1440,mode==0?108:mode==1?456:704,28,ui.deep);
-        ui.label(player.eye+" × "+player.height,28,46,28,ui.ink,true);
-        ui.label(Language.t(control?"允许控制":"仅查看")+(limited&&ui.direct.frequency>0?" · 2.4G":""),28,84,22,ui.mint,false);
-        ui.btn("屏幕",264,14,177,80,mode==1?ui.mint:ui.slate,()->mode=mode==1?0:1);
+        ui.studio.surface(8,4,1424,mode==0?110:mode==1?500:695,mode==0?53:34);
+        ui.label(player.eye+" × "+player.height,46,52,27,ui.ink,true);
+        ui.label(Language.t(control?"允许控制":"仅查看")+(limited&&ui.direct.frequency>0?" · 2.4G":""),46,87,22,ui.mint,false);
+        int middle=ui.studio.ghost;
+        ui.btn("屏幕",274,18,173,82,mode==1?ui.mint:middle,()->mode=mode==1?0:1);
         if(control){
-            ui.btn("键盘",451,14,172,80,mode==2?ui.mint:ui.slate,()->mode=mode==2?0:2);
-            ui.btn("右键",633,14,166,80,secondary?ui.purple:ui.slate,()->secondary=!secondary);
+            ui.btn("键盘",457,18,177,82,mode==2?ui.mint:middle,()->mode=mode==2?0:2);
+            ui.btn("右键",644,18,164,82,secondary?ui.mint:middle,()->secondary=!secondary);
         }
-        ui.btn(ui.mute?"取消静音":"静音",809,14,187,80,ui.slate,ui::toggleSound);
-        ui.btn("居中",1006,14,173,80,ui.slate,()->{recenter++;offset=0;lift=0;});
-        ui.btn("关闭",1189,14,230,80,ui.mint,()->close(true));
+        ui.btn(ui.mute?"取消静音":"静音",818,18,189,82,middle,ui::toggleSound);
+        ui.btn("居中",1017,18,169,82,middle,()->{recenter++;offset=0;lift=0;});
+        ui.btn("关闭",1196,18,205,82,middle,()->close(true));
         if(mode==1){
-            row("宽度",0,meters(width),42,134);row("距离",1,meters(distance),751,134);
-            row("水平位置",3,meters(offset),42,236);row("垂直位置",4,meters(lift),751,236);
-            row("曲率",2,Math.round(curve*360/Math.PI)+"°",42,338);
-            if(limited)ui.btn(smooth?"平稳 36 FPS":"优先 60 FPS",751,338,327,72,smooth?ui.mint:ui.purple,()->{
+            row("宽度",0,width);row("距离",1,distance);row("曲率",2,curve);
+            row("水平位置",3,offset);row("垂直位置",4,lift);
+            if(limited)ui.btn(smooth?"平稳 36 FPS":"优先 60 FPS",737,395,355,82,smooth?ui.mint:middle,()->{
                 ui.getPreferences(0).edit().putBoolean("smoothDirect",!smooth).apply();
                 close(true);reopening=true;
             });
-            ui.btn("重置",limited?1090:751,338,limited?253:592,72,ui.slate,()->{width=2.15f;distance=1.75f;curve=.32f;lift=.04f;offset=0;recenter++;});
+            ui.btn("重置",limited?1105:737,395,limited?256:624,82,middle,()->{width=2.15f;distance=1.75f;curve=.32f;lift=.04f;offset=0;recenter++;});
         }else if(mode==2){
             String[] rows=symbols?new String[]{"!@#$%^&*()","-_+=[]{}:;","'\"\\/|?~\u0060<>",",."}:new String[]{"1234567890","qwertyuiop","asdfghjkl","zxcvbnm,."};
             for(int j=0;j<4;j++){

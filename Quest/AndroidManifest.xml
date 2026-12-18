@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.lumen.bridge" android:versionCode="22" android:versionName="1.7.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.lumen.bridge" android:versionCode="23" android:versionName="1.8.0">
  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
@@ -10,6 +10,7 @@
  <uses-permission android:name="org.khronos.openxr.permission.OPENXR"/>
  <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM"/>
  <uses-permission android:name="com.oculus.permission.HAND_TRACKING"/>
+ <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="false"/>
  <uses-feature android:name="oculus.software.handtracking" android:required="false"/>
  <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true"/>
  <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
