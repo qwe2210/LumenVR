@@ -44,5 +44,40 @@ int main(){
             assert(fabsf(u-start)<1.e-4f);
         }
     }
+    // A headset may expose a small, opposite yaw for each optical axis.
+    Eye eyes[2]={{zeroPose,{}},{zeroPose,{}}};
+    for(float yaw:{-.86f,0.f,.53f}){
+        for(int i=0;i<2;++i){
+            float angle=(yaw+(i?.046f:-.046f))*.5f;
+            eyes[i].pose={{0,sinf(angle),0,cosf(angle)},{i?.032f:-.032f,1.63f,.2f}};
+        }
+        Pose anchor=roomAnchor(eyes);
+        V ahead=rot(anchor.orientation,{0,0,-1});
+        assert(fabsf(ahead.x+sinf(yaw))<.00001f&&ahead.y==0);
+        assert(anchor.position.x==0);
+        Pose drawer=settingsAnchor(anchor);
+        for(float u:{.04f,.20f,.75f,.91f}){
+            Screen strip{1.38f,1.38f*512/1440,0};
+            V world=drawer.position+rot(drawer.orientation,strip.at(u,.44f));
+            V eye=anchor.position;
+            auto origin=mul(inv(drawer),Pose{zeroPose.orientation,eye}).position;
+            auto direction=rot(inv(drawer).orientation,world-eye);
+            float x,y,t;
+            assert(strip.intersect(origin,direction,x,y,t));
+            assert(fabsf(x-u)<.00001f&&fabsf(y-.44f)<.00001f);
+        }
+    }
+    // A wrist turn must move the held point even when the grip is stationary.
+    GrabRay ray;ray.start({0,0,-1},1.6f);
+    V hit=ray.point({0,0,0},{.6f,0,-.8f});
+    assert(fabsf(hit.x-1.2f)<1.e-5f&&hit.z==-1.6f);
+    V second=ray.point({.1f,.2f,.3f},{.6f,0,-.8f});
+    assert(Manipulation::length(second-hit-V{.1f,.2f,.3f})<.00001f);
+    // Off-centre two-hand scaling keeps the picked midpoint pinned.
+    drag.reset();pos={0,0,0};w=1;
+    points[0]={-.1f,0,0};points[1]={.3f,0,0};assert(move(3));
+    points[0]={-.3f,0,0};points[1]={.5f,0,0};assert(move(3));
+    assert(fabsf(w-2)<.00001f&&fabsf(pos.x+.1f)<.00001f);
+    puts("Stereo heading, detached settings ray, wrist rotation and off-centre grip passed");
     puts("Contact rearming, one/two-hand capture, rim resizing, width limits and desktop hit isolation passed");
 }

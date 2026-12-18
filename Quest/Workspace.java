@@ -151,6 +151,8 @@ final class Workspace {
     void range(int i,int px){
         int left=i%2==0?65:766;
         float value=clamp(i,lo[i]+(hi[i]-lo[i])*(px-left)/553f);
+        float old=i==0?width:i==1?distance:i==2?curve:i==3?offset:lift;
+        if(Math.abs(old-value)<.00001f)return;
         if(i==0)width=value;
         if(i==1)distance=value;
         if(i==2)curve=value;

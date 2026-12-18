@@ -126,7 +126,11 @@ struct App{
         std::vector<const char*> extensions={XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
         optical.extensions(extensions);spatial.extensions(extensions);displayRate.extensions(extensions);reality.extensions(extensions);
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&platform;ci.enabledExtensionCount=uint32_t(extensions.size());ci.enabledExtensionNames=extensions.data();
-        strcpy(ci.applicationInfo.applicationName,"Lumen");ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,34);
+        auto title=(jstring)env->CallObjectMethod(activity,env->GetMethodID(env->GetObjectClass(activity),"applicationTitle","()Ljava/lang/String;"));
+        const char* name=env->GetStringUTFChars(title,nullptr);
+        snprintf(ci.applicationInfo.applicationName,sizeof(ci.applicationInfo.applicationName),"%s",name);
+        env->ReleaseStringUTFChars(title,name);env->DeleteLocalRef(title);
+        ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,34);
         auto created=xrCreateInstance(&ci,&instance);
         if(XR_FAILED(created)&&extensions.size()>2){
             LOG("Optional hand extensions rejected %d, retry Touch",created);
@@ -216,6 +220,9 @@ struct App{
         }
     }
     Manipulation drag;
+    GrabRay rays[2];
+    bool waitGrip[2]{},settingsVisible=false;
+    Pose drawer=zeroPose;
     Contact touches[2];
     float panelWidth=1.94f;
     int side=-1,toolbarOwner=-1;
@@ -227,7 +234,8 @@ struct App{
             Pose r=mul(inv(plane),hand.aim);V dir=rot(r.orientation,{0,0,-1});
             float u,v,t;
             bool hit=s.intersect(r.position,dir,u,v,t,.045f)&&v>=-.075f&&v<=1;
-            bool grip=!optical.shown[i]&&hand.squeeze>.65f;
+            if(hand.squeeze<.32f)waitGrip[i]=false;
+            bool grip=!waitGrip[i]&&!optical.shown[i]&&hand.squeeze>((drag.mask&(1<<i))?.32f:.56f);
             bool selecting=hand.trigger>.55f;
             bool was=drag.mask&(1<<i);
             // The desktop menu bar, window corners and scrollbars keep their normal clicks.
@@ -238,13 +246,11 @@ struct App{
             if(!latch){
                 if(!hit||!(grip||(handle&&selecting&&!prevClick[i])))continue;
                 dragPinch[i]=!grip;
+                rays[i].start(dir,t);
             }
             mask|=1<<i;
             if(rim)edge=u>.5f?1:-1;
-            V p=hand.aim.position;
-            if(optical.shown[i]&&gestures::valid(optical.joints[i][XR_HAND_JOINT_INDEX_TIP_EXT]))
-                p=optical.joints[i][XR_HAND_JOINT_INDEX_TIP_EXT].pose.position;
-            points[i]=rot(inv(plane).orientation,p)*2.1f;
+            points[i]=rays[i].point(pos+r.position,dir);
         }
         return drag.move(mask,points,edge,pos,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
     }
@@ -291,9 +297,9 @@ struct App{
         if(first||(held && now-held>700000000)){
             drag.reset();touches[0].clear();touches[1].clear();
             panelWidth=overlay?1.54f:1.94f;
-            first=false;V look=rot(head.orientation,{0,0,-1});float a=atan2f(-look.x,-look.z)*.5f;
-            panel.orientation={0,sinf(a),0,cosf(a)};
-            panel.position=head.position+rot(panel.orientation,overlay?V{0,-.06f,-1.42f}:V{0,-.09f,-1.68f});
+            first=false;panel=roomAnchor(tr.eye);
+            for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
+            panel.position=panel.position+rot(panel.orientation,overlay?V{0,-.06f,-1.42f}:V{0,-.09f,-1.68f});
             if(held)held=now+10000000000LL;
         }
         auto point=[&](V a){return panel.position+rot(panel.orientation,a);};
@@ -343,36 +349,57 @@ struct App{
         if(first||center!=int(info[23])){
             drag.reset();touches[0].clear();touches[1].clear();toolbarOwner=-1;
             first=false;center=int(info[23]);
-            V look=rot(head.orientation,{0,0,-1});float a=atan2f(-look.x,-look.z)*.5f;
-            anchor={{0,sinf(a),0,cosf(a)},head.position};
+            anchor=roomAnchor(tr.eye);
+            settingsVisible=false;
+            for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
             owner=-1;
             for(int i=0;i<2;++i)prevClick[i]=tr.hand[i].trigger>.55f||(tr.hand[i].buttons&1);
         }
         Screen s={info[16],info[17],info[21]};
-        float controls=info[22]/1440.f*s.w;
-        float shift=std::min(.53f,controls*.48f);
-        Pose plane=anchor;
-        plane.position=anchor.position+rot(anchor.orientation,{info[20],info[19]+shift,-info[18]});
-        V pos={info[20],info[19],-info[18]};float width=s.w;
-        bool moving=manipulate(tr,plane,s,pos,width,true);
+        const bool editing=int(info[22])==512;
+        if(editing!=settingsVisible){
+            settingsVisible=editing;
+            if(editing)drawer=settingsAnchor(roomAnchor(tr.eye));
+            drag.reset();touches[0].clear();touches[1].clear();
+            owner=toolbarOwner=-1;
+            for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
+        }
+        // Opening the larger keyboard still makes room for the keys.
+        // Adjusting the desktop never pushes the tools out from under a ray.
+        float shift=info[22]>600?.43f:.085f;
+        V pos={info[20],info[19]+shift,-info[18]};
+        auto place=[&](){return Pose{anchor.orientation,anchor.position+rot(anchor.orientation,pos)};};
+        Pose plane=place();
+        float width=s.w;
+        bool moving=!editing&&toolbarOwner<0&&manipulate(tr,plane,s,pos,width,true);
         if(moving){
             owner=toolbarOwner=-1;
-            env->CallVoidMethod(activity,adjust,width,-pos.z,pos.x,pos.y);
+            pos.x=std::clamp(pos.x,-1.3f,1.3f);
+            pos.y=std::clamp(pos.y,shift-.95f,shift+1.2f);
+            pos.z=std::clamp(pos.z,-3.8f,-.48f);
+            env->CallVoidMethod(activity,adjust,width,-pos.z,pos.x,pos.y-shift);
+            // Render against the pose just sampled, without a JNI round trip next frame.
+            s.h*=width/s.w;s.w=width;plane=place();
         }
         painter.toolbarAlpha=info[24];
-        auto point=[&](V a){return plane.position+rot(plane.orientation,a);};
-        auto strip=[&](float start,float end,float crop,float tag){
-            auto vertex=[&](float u,float v){return Vertex{point(s.at(u,v?end:start)),{u,v*crop,tag}};};
-            int n=s.curve<.001f?1:80;
+        auto strip=[&](Pose pose,Screen surface,float start,float end,float crop,float tag){
+            auto vertex=[&](float u,float v){
+                auto p=pose.position+rot(pose.orientation,surface.at(u,v?end:start));
+                return Vertex{p,{u,v*crop,tag}};
+            };
+            int n=surface.curve<.001f?1:80;
             for(int i=0;i<n;++i){
                 float a=float(i)/n,b=float(i+1)/n;
                 auto l=vertex(a,0),r=vertex(b,0),x=vertex(a,1),y=vertex(b,1);
                 hud.data.insert(hud.data.end(),{l,r,y,l,y,x});
             }
         };
-        strip(0,1,1,-2);
-        float start=1+.016f/s.h,end=start+controls/s.h;
-        strip(start,end,info[22]/900,-1);
+        strip(plane,s,0,1,1,editing?-3:-2);
+        // Use the very same surface for drawing, touch and ray hit testing.
+        if(editing){s={1.38f,1.38f*info[22]/1440.f,0};plane=drawer;}
+        float start=editing?0:1+.016f/s.h,end=editing?1:start+info[22]*s.w/(1440.f*s.h);
+        strip(plane,s,start,end,info[22]/900,-1);
+        auto point=[&](V a){return plane.position+rot(plane.orientation,a);};
         int px=-1,py=-1,button=0;float x=-1,y=-1,wheel=0;
         bool tap=false,toolbarDown=false;
         for(int i=0;i<2;++i){
@@ -390,8 +417,14 @@ struct App{
             bool near=fingertip(i,plane,s,u,v,tapped,down);
             if(toolbarOwner==i&&!down)toolbarOwner=-1;
             if(owner==i&&!down)owner=-1;
-            if((!near&&!s.intersect(r.position,dir,u,v,t,.045f))||v<-.075f||v>end)continue;
-            handles(hud,plane,s,u,v,true);
+            bool captured=editing&&toolbarOwner==i&&down;
+            if(captured)toolbarDown=true;
+            if(!near&&!s.intersect(r.position,dir,u,v,t,captured?1.f:.045f))continue;
+            if(captured){
+                u=std::clamp(u,0.f,1.f);v=std::clamp(v,0.f,1.f);
+            }
+            if(v<-.075f||v>end)continue;
+            if(!editing)handles(hud,plane,s,u,v,true);
             V p=s.at(u,v)+V{0,0,.008f};
             V tint=down?V{1,.74,.28}:V{.51,1,.85};
             V dx={.0012f,0,0};
@@ -402,7 +435,7 @@ struct App{
             if(v>=start&&owner<0){
                 if(tapped){side=i;toolbarOwner=i;tap=true;}
                 if(px<0||toolbarOwner==i||near){px=int(1440*u);py=int(info[22]*(v-start)/(end-start));toolbarDown=down;}
-            }else if(v<=1&&!tap&&toolbarOwner<0){
+            }else if(!editing&&v<=1&&!tap&&toolbarOwner<0){
                 if(tapped)owner=i;
                 x=u;y=v;button=owner==i?1:0;wheel=hand.y;
             }

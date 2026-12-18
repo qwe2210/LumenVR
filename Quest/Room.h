@@ -53,6 +53,9 @@ void main(){
     vec3 v=a+2.*cross(q.xyz,cross(q.xyz,a)+q.w*a);
     float z=-v.z;
     gl_Position=vec4((2.*v.xy-z*(f.yw+f.xz))/(f.yw-f.xz),z*1.0006-.060018,z);
+    // During adjustment the independent drawer and its pointer have
+    // priority even when a very close or highly curved desktop crosses it.
+    if(c.z< -2.5)gl_Position.z=gl_Position.w*.999;
     tint=c;
 })",R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require

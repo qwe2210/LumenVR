@@ -75,8 +75,20 @@ public final class Lumen extends Activity {
         RectF r;Runnable action;
         Hit(RectF r,Runnable a){this.r=r;action=a;}
     }
+    String applicationTitle(){return getApplicationInfo().loadLabel(getPackageManager()).toString();}
+    @SuppressWarnings("deprecation")
+    private void labelTask(){
+        String title=applicationTitle();
+        setTitle(title);
+        int icon=getApplicationInfo().icon;
+        if(Build.VERSION.SDK_INT>=33){
+            setTaskDescription(new android.app.ActivityManager.TaskDescription.Builder()
+                .setLabel(title).setIcon(icon).setPrimaryColor(deep).build());
+        }else setTaskDescription(new android.app.ActivityManager.TaskDescription(title,icon,deep));
+    }
     protected void onCreate(Bundle b){
         super.onCreate(b);
+        labelTask();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Language.english=getPreferences(0).getBoolean("english",Language.english);
         monitor.enabled=getPreferences(0).getBoolean("monitor",false);

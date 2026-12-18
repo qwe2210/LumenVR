@@ -470,11 +470,16 @@ struct Desk:View {
                 ForEach(model.sortedGames,id:\.self){url in
                     HStack(spacing:16){
                         let root=model.bundle(url)
-                        Menu{
-                            Button(L("更换封面…")){model.chooseCover(url)}
-                            Button(L("恢复应用图标")){model.clearCover(url)}
-                        }label:{Image(nsImage:model.art(url)).resizable().scaledToFit().frame(width:52,height:52).clipShape(RoundedRectangle(cornerRadius:12))}
-                        .menuStyle(.borderlessButton).fixedSize().disabled(live).help(L("更换封面…"))
+                        // NSMenu uses the original image's point size. Keep the
+                        // thumbnail in the row, independent of the menu label.
+                        Button{model.chooseCover(url)}label:{
+                            Image(nsImage:model.art(url)).resizable().scaledToFit()
+                                .frame(width:52,height:52).clipShape(RoundedRectangle(cornerRadius:12))
+                        }.buttonStyle(.plain).disabled(live).help(L("更换封面…"))
+                        .contextMenu{
+                            Button(L("更换封面…")){model.chooseCover(url)}.disabled(live)
+                            Button(L("恢复应用图标")){model.clearCover(url)}.disabled(live)
+                        }
                         Button{model.favorite(url)}label:{
                             Image(systemName:model.favorites.contains(Covers.id(url)) ? "star.fill":"star")
                                 .foregroundStyle(model.favorites.contains(Covers.id(url)) ? Color.sea:Color.mist)

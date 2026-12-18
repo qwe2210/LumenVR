@@ -19,11 +19,11 @@
   <intent><action android:name="org.khronos.openxr.OpenXRRuntimeService"/></intent>
   <intent><action android:name="org.khronos.openxr.OpenXRApiLayerService"/></intent>
  </queries>
- <application android:icon="@drawable/lumen" android:allowBackup="false" android:label="Lumen VR" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:hardwareAccelerated="true" android:extractNativeLibs="true">
+ <application android:icon="@drawable/lumen" android:allowBackup="false" android:label="@string/app_name" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:hardwareAccelerated="true" android:extractNativeLibs="true">
   <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0"/>
   <meta-data android:name="com.oculus.supportedDevices" android:value="quest3|quest3s"/>
-  <activity android:name=".Lumen" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|keyboard|navigation|uiMode|density" android:launchMode="singleTask" android:excludeFromRecents="false" android:exported="true">
-   <intent-filter>
+  <activity android:name=".Lumen" android:label="@string/app_name" android:icon="@drawable/lumen" android:resizeableActivity="false" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|keyboard|navigation|uiMode|density" android:launchMode="singleTask" android:excludeFromRecents="false" android:exported="true">
+   <intent-filter android:label="@string/app_name">
     <action android:name="android.intent.action.MAIN"/>
     <category android:name="android.intent.category.LAUNCHER"/>
     <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD"/>
