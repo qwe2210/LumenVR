@@ -40,6 +40,24 @@ func adbUSB(_ pin:String,_ ip:String?)->String? {
 }
 
 final class Control:ObservableObject {
+    @Published var route="TCP"
+    @Published var speed=0
+    @Published var battery = -1
+    @Published var controllerPower="L —   R —"
+    @Published var speaking=false
+    @Published var available=[DeskSource]()
+    @Published var chosen=[DeskSource.primary]
+    @Published var times=UserDefaults.standard.dictionary(forKey:"minutes19") as? [String:Int] ?? [:]
+    var playingKey:String?,lastCredit=Date(),polling=false,usbPresent=false
+    let updater=ReleaseCheck()
+    func credit(){
+        guard let key=playingKey else{return}
+        let n=Int(Date().timeIntervalSince(lastCredit))
+        if n>0{
+            times[key,default:0]+=min(15,n)
+            UserDefaults.standard.set(times,forKey:"minutes19");lastCredit=Date()
+        }
+    }
     @Published var favorites=Set(UserDefaults.standard.stringArray(forKey:"favorites") ?? []){
         didSet{UserDefaults.standard.set(Array(favorites),forKey:"favorites")}
     }
@@ -80,7 +98,7 @@ final class Control:ObservableObject {
         let dir=exe.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         return dir.pathExtension=="app" ? dir:exe
     }
-    func resetMeter(){rate=0;budget=0;drops=0;latency=0;encode=0;history=[];fps=0;actual=0;level=0;current="";audioStatus="等待串流"}
+    func resetMeter(){credit();playingKey=nil;rate=0;budget=0;drops=0;latency=0;encode=0;history=[];fps=0;actual=0;level=0;current="";audioStatus="等待串流"}
 
     @Published var hub:Hub?
     @Published var addresses=[String]()
@@ -104,6 +122,7 @@ final class Control:ObservableObject {
     @Published var access=DesktopAccess.off
     @Published var sharing=false
     @Published var desktopStats=""
+    @Published var inputNotice=""
     @Published var quality=DesktopQuality.automatic
     @Published var systemAudio=true
     func grant(_ level:DesktopAccess) {
@@ -115,13 +134,13 @@ final class Control:ObservableObject {
                 issue="请在系统设置中允许屏幕录制，重新打开 Lumen 后重试。"
                 return
             }
-            if level == .control && !CGPreflightPostEventAccess(){
-                _=CGRequestPostEventAccess()
-                issue="请在系统设置的辅助功能中允许 Lumen，然后再开启控制。"
+            if level == .control && !DesktopPermission.canControl(chosen){
+                DesktopPermission.requestControl()
+                issue=bi("请在辅助功能中允许当前应用，再选择「允许控制」。可到「设备与维护」定位这个版本。","Allow this copy in Accessibility, then choose Allow control again. Locate the app in Devices & tools.")
                 return
             }
         }
-        access=level;sharing=false;hub?.share(level,quality,systemAudio)
+        access=level;sharing=false;hub?.share(level,quality,systemAudio,chosen)
     }
     func chooseGame(){
         let panel=NSOpenPanel();panel.allowedContentTypes=[.applicationBundle,.unixExecutable]
@@ -158,13 +177,22 @@ final class Control:ObservableObject {
                 DispatchQueue.main.async {
                     guard let self,self.generation==id else{return}
                     self.online=on;self.status=msg
+                    if !on {self.speaking=false;self.battery = -1;self.route="TCP";self.speed=0;self.available=[];self.chosen=[.primary]}
                     if !on {self.access = .off;self.sharing=false;self.editing=false;self.network="";self.saving=false}
                     if on{self.issue=""}
                 }
             }
             h.cards=cards()
+            h.battery={ [weak self] value,l,r in DispatchQueue.main.async{if self?.generation==id {
+                self?.battery=value
+                self?.controllerPower="L "+(l<0 ? "—":"\(l)%")+"   R "+(r<0 ? "—":"\(r)%")
+            }}}
+            h.linkSpeed={ [weak self] value in DispatchQueue.main.async{if self?.generation==id {self?.speed=value}}}
+            h.transport={ [weak self] value in DispatchQueue.main.async{if self?.generation==id {self?.route=value}}}
+            h.voiceState={ [weak self] on in DispatchQueue.main.async{if self?.generation==id {self?.speaking=on}}}
             h.started={ [weak self] url in DispatchQueue.main.async{
                 guard let self,self.generation==id else{return}
+                self.credit();self.playingKey=Covers.id(url);self.lastCredit=Date()
                 self.remember(url)
             }}
             h.refresh=refresh;h.adaptive=adaptive
@@ -174,10 +202,24 @@ final class Control:ObservableObject {
                     self.desktopStats=text
                 }
             }
+            h.inputStatus={ [weak self] slot,status in
+                DispatchQueue.main.async{
+                    guard let self,self.generation==id,self.sharing else{return}
+                    let message:String
+                    switch status {
+                    case .sent:message=bi("已发送输入","Input sent")
+                    case .covered:message=bi("点击位置被遮挡或已移动","Target covered or moved")
+                    case .focus:message=bi("未取得焦点，请先将窗口置于前台","Bring this window to the front")
+                    case .ambiguous:message=bi("无法区分窗口，请移动其中一个","Move one of the overlapping windows")
+                    case .unavailable:message=bi("窗口不可用，请重新选择","Window unavailable, select it again")
+                    }
+                    self.inputNotice=bi("窗口 ","Window ")+String(slot+1)+"  ·  "+message
+                }
+            }
             h.shared={ [weak self] access,active in
                 DispatchQueue.main.async{
                     guard let self,self.generation==id else{return}
-                    self.access=access;self.sharing=active;self.desktopStats=""
+                    self.access=access;self.sharing=active;self.desktopStats="";self.inputNotice=""
                 }
             }
             h.telemetry={ [weak self] rate,budget,rtt,encode,drops in
@@ -217,6 +259,7 @@ final class Control:ObservableObject {
         }catch{issue="端口 48732 正在使用，请先关闭其他 Lumen 主机。"}
     }
     func stop(){
+        chosen=[.primary];available=[];route="TCP";speed=0;battery = -1;speaking=false
         access = .off;sharing=false;resetMeter();generation=UUID();request=nil;network="";editing=false;saving=false;hub?.stop();hub=nil;online=false;issue="";starting=false;status="主机已就绪"
     }
 }
@@ -311,6 +354,7 @@ struct TitleOptions:View {
 struct Desk:View {
     @ObservedObject var model:Control
     @AppStorage("language") var language="system"
+    @AppStorage("codec19") var codecChoice=0
     var live:Bool{model.hub != nil}
     var detail:String{
         if model.online{return model.current.isEmpty ? L("已进入头显房间，等待选择应用。"):L("正在运行   ")+model.current}
@@ -323,15 +367,16 @@ struct Desk:View {
             Rail(model:model)
             VStack(spacing:16){
             HStack{
-                Text([L("串流总览"),L("应用库"),L("Mac 桌面"),L("串流设置")][model.section]).font(.system(size:24,weight:.semibold))
+                Text([L("串流总览"),L("应用库"),L("Mac 桌面"),L("串流设置"),bi("设备与维护","Devices & tools")][model.section]).font(.system(size:24,weight:.semibold))
                 Spacer()
                 Circle().fill(model.online ? Color.sea:live ? Color.orange:Color.mist).frame(width:9,height:9)
                 Text(L(model.status)).lineLimit(1).foregroundStyle(Color.mist)
             }.padding(.top,8)
             if model.section==0 {overview}
             if model.section==1 {library.id(language)}
-            if model.section==2 {desktopPage}
-            if model.section==3 {settings}
+            if model.section==2 {ScrollView{desktopPage.padding(.trailing,8)}}
+            if model.section==3 {ScrollView{settings.padding(.trailing,8)}}
+            if model.section==4 {Maintenance(model:model)}
             Spacer(minLength:0)
             HStack(spacing:12){
                 if model.access != .off {
@@ -363,6 +408,7 @@ struct Desk:View {
         .preferredColorScheme(.dark).tint(.sea)
         .sheet(isPresented:$model.editing){NetworkEditor(model:model)}
         .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in
+            model.watchUSB();model.credit()
             if model.lan && live && !model.online {model.addresses=localAddresses()}
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.stop()}
@@ -409,7 +455,7 @@ struct Desk:View {
                                 .font(.callout).foregroundStyle(Color.sea)
                         }
                     }else{
-                        Text((englishUI ? "VR    /    \(model.profile.codec)     ·     Per eye \(model.profile.dimensions)" : "VR    /    \(model.profile.codec)     ·     单眼 \(model.profile.dimensions)")).font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(Color.sea)
+                        Text((englishUI ? "VR    /    \(model.profile.format(codecChoice))     ·     Per eye \(model.profile.dimensions)" : "VR    /    \(model.profile.format(codecChoice))     ·     单眼 \(model.profile.dimensions)")).font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(Color.sea)
                     }
                 }
             }.panel()
@@ -426,7 +472,7 @@ struct Desk:View {
                     Text(model.profile.label+"   ·   "+String(model.refresh)+" Hz").foregroundStyle(Color.mist)
                 }
             }else{
-            if model.sharing {Text(L("正在共享主屏幕")+"    "+model.desktopStats).foregroundStyle(Color.sea)}
+            if model.sharing {Text(bi("正在共享所选来源","Sharing selected sources")+"    "+model.desktopStats).foregroundStyle(Color.sea)}
             HStack(spacing:16){
                 VStack(alignment:.leading,spacing:12){
                     HStack{Label(L("视频传输"),systemImage:"chart.xyaxis.line").font(.headline);Spacer();Text(L("最近 30 秒")).foregroundStyle(Color.mist)}
@@ -493,6 +539,8 @@ struct Desk:View {
                                 Text(root.pathExtension=="app" ? "macOS" : L("可执行文件")).font(.caption).foregroundStyle(Color.mist).lineLimit(1)
                             }
                             Spacer()
+                            if let secs=model.times[Covers.id(url)]{Text(String(format:"%d:%02d",secs/3600,secs/60%60)).font(.caption.monospacedDigit()).foregroundStyle(Color.mist)}
+                            Preflight(url:url)
                             TitleOptions(url).disabled(live)
                             Button(L("开始串流")){if let i=model.games.firstIndex(of:url){model.hub?.command(String(i))}}.disabled(!model.online || !model.current.isEmpty)
                             Button{model.clearCover(url);model.favorites.remove(Covers.id(url));model.games.removeAll{$0==url}}label:{Image(systemName:"minus.circle")}.disabled(live).help(L("从应用库移除"))
@@ -507,11 +555,15 @@ struct Desk:View {
     var desktopPage:some View{
         VStack(alignment:.leading,spacing:18){
             HStack{
-                Label(L("主显示器"),systemImage:"display").font(.headline)
+                Label(bi("虚拟工作区","Workspace"),systemImage:"display").font(.headline)
                 Spacer()
                 if model.sharing {Text(model.desktopStats).font(.caption.monospaced()).foregroundStyle(Color.sea)}
-                Text(model.sharing ? L("正在共享主屏幕"):model.online ? L("头显已连接"):L("请先连接头显")).foregroundStyle(model.sharing ? Color.orange:.mist)
+                Text(model.sharing ? bi("共享中","Sharing"):model.online ? L("头显已连接"):L("请先连接头显")).foregroundStyle(model.sharing ? Color.orange:.mist)
             }
+            if model.sharing && !model.inputNotice.isEmpty{
+                Text(model.inputNotice).font(.callout).foregroundStyle(Color.mist)
+            }
+            CapturePicker(model:model)
             VStack(alignment:.leading,spacing:14){
                 Text(L("本次连接的共享权限")).font(.headline)
                 Picker("",selection:Binding(get:{model.access},set:{model.grant($0)})){
@@ -534,7 +586,7 @@ struct Desk:View {
                 }
                 Text(L("保持 Mac 显示设置、桌面布局和原始宽高比。更改后重新打开桌面生效。")).foregroundStyle(Color.mist)
                 Divider()
-                Toggle(L("共享桌面系统音频"),isOn:$model.systemAudio).toggleStyle(.switch)
+                Toggle(L("共享桌面系统音频"),isOn:$model.systemAudio).toggleStyle(.switch).disabled(model.chosen.contains{$0.window != 0})
                 Text(L("开启后将包括其他应用的声音。关闭桌面后恢复游戏音频。")).foregroundStyle(Color.mist)
             }.frame(maxWidth:.infinity,alignment:.leading).panel()
             .onChange(of:model.quality){_,_ in model.grant(model.access)}
@@ -551,11 +603,12 @@ struct Desk:View {
                     Text(L("系统语言")).tag("system");Text("English").tag("en");Text("简体中文").tag("zh")
                 }.frame(width:250)
             }
+            StreamOptions(model:model)
             VStack(alignment:.leading,spacing:12){
                 HStack(spacing:16){
                     VStack(alignment:.leading,spacing:4){
                         Label(L("单眼分辨率"),systemImage:"rectangle.split.2x1").font(.headline)
-                        Text((englishUI ? "Stereo \(String(model.eye*2)) × \(String(model.profile.height))   ·   \(model.profile.codec)" : "双眼 \(String(model.eye*2)) × \(String(model.profile.height))   ·   \(model.profile.codec)"))
+                        Text((englishUI ? "Stereo \(String(model.eye*2)) × \(String(model.profile.height))   ·   \(model.profile.format(codecChoice))" : "双眼 \(String(model.eye*2)) × \(String(model.profile.height))   ·   \(model.profile.format(codecChoice))"))
                             .font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(Color.sea)
                     }
                     Spacer()
@@ -656,7 +709,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate{
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model=Control()
     var body:some Scene {
-        Window("Lumen VR",id:"main"){Desk(model:model)}.windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
+        Window("Lumen VR",id:"main"){Desk(model:model).onAppear{if UserDefaults.standard.bool(forKey:"check19"){model.updater.check()}}}.windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
             .commands {
                 CommandGroup(after: .appInfo) {
                     Button(L("许可证与第三方声明…")) {

@@ -24,6 +24,26 @@ final class Profile {
             .setKeySize(256).build());
         return gen.generateKey();
     }
+    synchronized boolean remember(String ip,String title,String token){
+        if(!token.matches("[0-9a-f]{32}[A-Za-z0-9+/]{43}="))return false;
+        try{
+            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
+            c.updateAAD(ip.getBytes(StandardCharsets.UTF_8));
+            return prefs.edit().putString("host."+ip,title)
+                .putString("iv."+ip,Base64.encodeToString(c.getIV(),2))
+                .putString("ticket."+ip,Base64.encodeToString(c.doFinal(token.getBytes(StandardCharsets.US_ASCII)),2)).commit();
+        }catch(Exception e){return false;}
+    }
+    String ticket(String ip){
+        if(!prefs.contains("ticket."+ip))return "";
+        try{
+            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(prefs.getString("iv."+ip,""),2)));
+            c.updateAAD(ip.getBytes(StandardCharsets.UTF_8));
+            return new String(c.doFinal(Base64.decode(prefs.getString("ticket."+ip,""),2)),StandardCharsets.US_ASCII);
+        }catch(Exception ignored){return "";}
+    }
+    void forget(String ip){prefs.edit().remove("host."+ip).remove("iv."+ip).remove("ticket."+ip).apply();}
     Profile(Context context) {
         prefs=context.getSharedPreferences("wireless",Context.MODE_PRIVATE);
         try{

@@ -62,10 +62,14 @@ static GLuint program(const char *vs,const char *fs){
 }
 #include "Environment.h"
 struct Painter{
+    int style=0;
     Environment environment;
     float panelAlpha=1,toolbarAlpha=1;
-    GLuint prog,screen,backdrop,vbo,canvas,movie,desktop,depth,fbo;
-    float deskMatrix[16]{};
+    GLuint prog,screen,plain,backdrop,vbo,canvas,movie,desktop,depth,fbo;
+    GLuint panels[3]{};
+    GLuint toolsTexture;
+    float alphas[3]{},rounded[3][4]{},aspect[3]{};
+    float deskMatrix[3][16]{};
     int w,h;
     void init(int width,int height){
         w=width;h=height;
@@ -80,24 +84,41 @@ void main(){
     vec3 v=a+2.*cross(q.xyz,cross(q.xyz,a)+q.w*a);
     float z=-v.z;
     gl_Position=vec4((2.*v.xy-z*(f.yw+f.xz))/(f.yw-f.xz),z*1.0006-.060018,z);
-    // During adjustment the independent drawer and its pointer have
-    // priority even when a very close or highly curved desktop crosses it.
-    if(c.z< -2.5)gl_Position.z=gl_Position.w*.999;
     tint=c;
 })",R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;in vec3 tint;out vec4 col;
-uniform samplerExternalOES workspace;
-uniform mat4 deskMatrix;
-uniform sampler2D panel;
+uniform samplerExternalOES workspace,auxOne,auxTwo;
+uniform mat4 deskMatrix,auxM1,auxM2;
+uniform sampler2D panel,tools;
+uniform vec4 radii[3];
+uniform float ratios[3],alphas[3];
 uniform float opacity, light,toolbar;
 void main(){
-    if(tint.z < -1.5)col=texture(workspace,(deskMatrix*vec4(tint.x,1.-tint.y,0.,1.)).xy);
+    if(tint.z < -5.5){
+        int k=clamp(int(-tint.z+.5)-6,0,2);
+        col=texture(tools,vec2(tint.x,(float(k)+max(tint.y,.5/900.))/3.))*alphas[k];
+        if(col.a<.01)discard;
+    }else if(tint.z < -1.5){
+        int k=clamp(int(-tint.z+.5)-2,0,2);
+        vec4 uv=vec4(tint.x,1.-tint.y,0.,1.);
+        if(k==0)col=texture(workspace,(deskMatrix*uv).xy);
+        else if(k==1)col=texture(auxOne,(auxM1*uv).xy);
+        else col=texture(auxTwo,(auxM2*uv).xy);
+        if(ratios[k]>0.){
+            float r=radii[k][int(tint.x>.5)+2*int(tint.y>.5)];
+            vec2 d=max(vec2(0.),vec2(r)-min(tint.xy,1.-tint.xy)*vec2(1.,ratios[k]));
+            float sd=length(d)-r;
+            float aa=max(fwidth(sd),.00005);
+            if(sd>=0.)discard;
+            col*=1.-smoothstep(-min(r,aa),0.,sd);
+        }
+    }
     else if(tint.z<0.){col=texture(panel,tint.xy);if(col.a<.01)discard;}
     else col=vec4(tint,1.);
     col.rgb*=light;col*=opacity;if(tint.z<0.&&tint.z> -1.5)col*=toolbar;
 })");
-        screen=program(R"(#version 300 es
+        const char *videoVertex=R"(#version 300 es
 out vec2 uv;
 uniform mat4 transform;
 uniform float side;
@@ -105,11 +126,33 @@ void main(){
     vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
     uv=(transform*vec4((side+p.x)*.5,p.y,0.,1.)).xy;
     gl_Position=vec4(2.*p-1.,0.,1.);
-})",R"(#version 300 es
+})";
+        plain=program(videoVertex,R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
 uniform samplerExternalOES movie;in vec2 uv;out vec4 col;
 void main(){col=texture(movie,uv);}
+)");
+        screen=program(videoVertex,R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+uniform samplerExternalOES movie;in vec2 uv;out vec4 col;
+uniform vec4 grade;
+uniform vec2 pixel;
+uniform float detail;
+void main(){
+    vec3 c=texture(movie,uv).rgb;
+    if(detail>0. && abs(uv.x-.5)>pixel.x){
+        vec2 x=vec2(pixel.x,0.),y=vec2(0.,pixel.y);
+        vec3 n=texture(movie,uv+x).rgb+texture(movie,uv-x).rgb+texture(movie,uv+y).rgb+texture(movie,uv-y).rgb;
+        c+=detail*(4.*c-n);
+    }
+    c=mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,grade.z);
+    c=(c-.5)*grade.y+.5+grade.x;
+    c=clamp(c,0.,1.);
+    if(grade.w!=1.)c=pow(c,vec3(grade.w));
+    col=vec4(c,1.);
+}
 )");
         // Draw the menu with current headset poses, even if video stalls.
         // Rotate current rays into the last decoded eye's frustum, avoiding
@@ -147,22 +190,35 @@ void main(){
             glTexParameteri(target,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(target,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
             glTexParameteri(target,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(target,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
         }
-        glGenTextures(1,&desktop);glBindTexture(GL_TEXTURE_EXTERNAL_OES,desktop);
+        glGenTextures(1,&toolsTexture);
+        glBindTexture(GL_TEXTURE_2D,toolsTexture);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1440,2700,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+        glGenTextures(3,panels);
+        for(GLuint name:panels){
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES,name);
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        }
+        desktop=panels[0];
         glGenBuffers(1,&vbo);glGenFramebuffers(1,&fbo);
         glGenRenderbuffers(1,&depth);glBindRenderbuffer(GL_RENDERBUFFER,depth);
         glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,w,h);
         glEnableVertexAttribArray(0);glEnableVertexAttribArray(1);
     }
-    void upload(JNIEnv* e,jobject bmp){
+    void upload(JNIEnv* e,jobject bmp,int slot=-1){
         void *pixels=nullptr;
         if(!AndroidBitmap_lockPixels(e,bmp,&pixels)){
-            glBindTexture(GL_TEXTURE_2D,canvas);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D,slot<0?canvas:toolsTexture);
             AndroidBitmapInfo info{};AndroidBitmap_getInfo(e,bmp,&info);
-            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,info.width,info.height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+            if(slot>=0)glTexSubImage2D(GL_TEXTURE_2D,0,0,900*slot,info.width,std::min(705,int(info.height)),GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+            else glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,info.width,info.height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
             AndroidBitmap_unlockPixels(e,bmp);
         }
     }
@@ -178,11 +234,17 @@ void main(){
         glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);
         glViewport(0,0,viewWidth,viewHeight);glClearColor(0,0,0,playing||environment.mode!=3?1:0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         if(playing){
-            GLuint pipeline=background?backdrop:screen;
+            GLuint pipeline=background?backdrop:((style&0xfffff)==0x44444?plain:screen);
             glDisable(GL_DEPTH_TEST);glUseProgram(pipeline);
             glBindTexture(GL_TEXTURE_EXTERNAL_OES,movie);
             glUniformMatrix4fv(glGetUniformLocation(pipeline,"transform"),1,false,matrix);
             glUniform1f(glGetUniformLocation(pipeline,"side"),side);
+            if(pipeline==screen){
+                auto level=[&](int i){return float(((style>>(4*i))&15)-4);};
+                glUniform4f(glGetUniformLocation(pipeline,"grade"),.025f*level(0),1+.08f*level(1),1+.125f*level(2),1+.08f*level(3));
+                glUniform2f(glGetUniformLocation(pipeline,"pixel"),.5f/viewWidth,1.f/viewHeight);
+                glUniform1f(glGetUniformLocation(pipeline,"detail"),.06f*level(4));
+            }
             if(background){
                 glUniform1f(glGetUniformLocation(pipeline,"fade"),fade);
                 auto fov=[&](const char* name,XrFovf f){
@@ -200,9 +262,18 @@ void main(){
             glUniform4f(glGetUniformLocation(prog,"f"),tanf(f.angleLeft),tanf(f.angleRight),tanf(f.angleDown),tanf(f.angleUp));
             glUniform4f(glGetUniformLocation(prog,"q"),q.x,q.y,q.z,q.w);
             glUniform3f(glGetUniformLocation(prog,"origin"),p.position.x,p.position.y,p.position.z);
-            glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_EXTERNAL_OES,desktop);
-            glUniform1i(glGetUniformLocation(prog,"workspace"),1);
-            glUniformMatrix4fv(glGetUniformLocation(prog,"deskMatrix"),1,false,deskMatrix);
+            const char *names[]={"workspace","auxOne","auxTwo"},*mats[]={"deskMatrix","auxM1","auxM2"};
+            for(int j=0;j<3;j++){
+                int k=j;
+                glActiveTexture(GL_TEXTURE1+j);glBindTexture(GL_TEXTURE_EXTERNAL_OES,panels[k]);
+                glUniform1i(glGetUniformLocation(prog,names[j]),1+j);
+                glUniformMatrix4fv(glGetUniformLocation(prog,mats[j]),1,false,deskMatrix[k]);
+            }
+            glActiveTexture(GL_TEXTURE4);glBindTexture(GL_TEXTURE_2D,toolsTexture);
+            glUniform1i(glGetUniformLocation(prog,"tools"),4);
+            glUniform4fv(glGetUniformLocation(prog,"radii[0]"),3,&rounded[0][0]);
+            glUniform1fv(glGetUniformLocation(prog,"ratios[0]"),3,aspect);
+            glUniform1fv(glGetUniformLocation(prog,"alphas[0]"),3,alphas);
             glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,canvas);
             glUniform1f(glGetUniformLocation(prog,"opacity"),1.f);
             glUniform1f(glGetUniformLocation(prog,"light"),roomLight);

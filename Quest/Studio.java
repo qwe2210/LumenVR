@@ -28,9 +28,83 @@ final class Studio {
     String last="";
     long until,changed,paintAt;
     ToneGenerator tone;
+    int speed,turn;
+    final int[] levels={0,0,0,0,0};
+    int image(){
+        int v=0;
+        for(int i=0;i<5;i++)v|=((levels[i]+4)&15)<<(4*i);
+        return v|(ui.voice.sending?1<<20:0)|(ui.voice.ptt&&!ui.voice.held?1<<21:0);
+    }
+    void motion(){
+        surface(122,40,1196,815,55);
+        ui.label("移动与设备",189,150,46,ui.ink,true);
+        ui.btn("返回",1010,84,245,88,ghost,()->ui.page="preferences");
+        ui.label("移动速度",190,221,30,ui.muted,true);
+        for(int i=0;i<3;i++){
+            int k=i;
+            ui.btn(new String[]{"1.0 m/s","1.7 m/s","2.4 m/s"}[i],190+360*i,249,343,85,speed==i?ui.mint:ghost,()->{
+                speed=k;prefs.edit().putInt("speed19",k).apply();
+            });
+        }
+        ui.label("转向角度",190,399,30,ui.muted,true);
+        for(int i=0;i<4;i++){
+            int k=i;
+            ui.btn(new String[]{"15°","30°","45°","连续"}[i],190+270*i,423,252,85,turn==i?ui.mint:ghost,()->{
+                turn=k;prefs.edit().putInt("turn19",k).apply();
+            });
+        }
+        ui.label("已记住的 Mac",190,568,30,ui.muted,true);
+        List<String> keys=new ArrayList<>();
+        for(String key:ui.profile.prefs.getAll().keySet())if(key.startsWith("host."))keys.add(key.substring(5));
+        Collections.sort(keys);
+        if(!keys.isEmpty()){
+            hostIndex=Math.floorMod(hostIndex,keys.size());
+            String ip=keys.get(hostIndex);
+            ui.fitLabel(ui.profile.prefs.getString("host."+ip,"Mac")+"  ·  "+ip,190,667,590,31,ui.ink);
+            ui.btn("切换",810,606,202,87,ghost,()->hostIndex++);
+            ui.btn("忘记",1030,606,217,87,ghost,()->ui.profile.forget(ip));
+        }else ui.label("暂无已记住的设备",190,661,30,ui.muted,false);
+        ui.fitLabel(t("在 Mac 连接设置中授权免码重连。"),190,780,1050,29,ui.muted);
+    }
+    int hostIndex;
+    void tune(){
+        Voice v=ui.voice;
+        ui.label("画面与语音",84,101,43,ui.ink,true);
+        ui.btn("重置",803,40,220,82,ghost,()->{
+            Arrays.fill(levels,0);for(int i=0;i<5;i++)prefs.edit().remove("level"+i).apply();
+        });
+        ui.btn("返回",1050,40,276,82,ghost,()->ui.tuning=false);
+        for(int i=0;i<6;i++){
+            int k=i,x=79+i%2*655,y=155+i/2*115;
+            ui.label(new String[]{"亮度","对比度","饱和度","Gamma","锐化","码率上限"}[i],x,y+55,29,ui.ink,true);
+            ui.label(i==5?ui.bitrate+" M":String.valueOf(levels[i]),x+224,y+55,29,ui.mint,true);
+            for(int j=0;j<2;j++){
+                int delta=j*2-1;
+                ui.btn(j==0?"−":"+",x+352+j*123,y,112,83,ghost,()->{
+                    if(k<5){
+                        levels[k]=Math.max(k==4?0:-4,Math.min(4,levels[k]+delta));
+                        prefs.edit().putInt("level"+k,levels[k]).apply();
+                    }else if(ui.link.modern){
+                        ui.bitrate=Math.max(12,Math.min(ui.maxRate,ui.bitrate+4*delta));
+                        ui.link.request("liveRate","value",ui.bitrate);
+                    }
+                });
+            }
+        }
+        ui.label("麦克风增益",79,558,30,ui.ink,true);
+        ui.label(Math.round(v.gain*100)+"%",303,558,30,ui.mint,true);
+        ui.btn("−",431,505,112,82,ghost,()->v.gain=Math.max(.25f,v.gain-.25f));
+        ui.btn("+",554,505,112,82,ghost,()->v.gain=Math.min(2,v.gain+.25f));
+        ui.btn(v.sending?"关闭麦克风":"麦克风",734,505,581,82,v.sending?0xff963645:ghost,v::toggle);
+        option(613,"按住左手 Y 说话",v.ptt,()->{v.ptt=!v.ptt;v.held=false;});
+        option(722,"系统降噪（下次开启生效）",v.noise,()->v.noise=!v.noise);
+        if(!ui.note.isEmpty())ui.fitLabel(t(ui.note),123,865,1190,25,ui.mint);
+    }
     Studio(Lumen ui){
         this.ui=ui;c=ui.c;p=ui.paint;prefs=ui.getPreferences(0);
         room=Math.max(0,Math.min(3,prefs.getInt("room",0)));
+        speed=prefs.getInt("speed19",1);turn=prefs.getInt("turn19",1);
+        for(int i=0;i<5;i++)levels[i]=prefs.getInt("level"+i,0);
         sounds=prefs.getBoolean("uiSound",true);
         walking=prefs.getBoolean("walking",true);
         logo=asset("brand.png");coast=asset("coast.png");
@@ -233,6 +307,7 @@ final class Studio {
     void prefs(){
         surface(122,40,1196,815,55);
         ui.label("设置",189,150,50,ui.ink,true);
+        ui.btn("移动与设备",619,84,366,88,ghost,()->ui.page="motion");
         ui.btn("返回",1010,84,245,88,ghost,this::back);
         ui.label("空间环境",189,229,32,ui.muted,true);
         for(int i=0;i<4;i++){
@@ -258,7 +333,7 @@ final class Studio {
         RectF link=new RectF(x-24,777,1276,849);
         ui.label(legal,x,821,25,link.equals(hot)?ui.mint:ui.muted,false);
         bind(link,()->ui.legal.open(ui));hover(link,18);
-        if(ui.note.isEmpty())ui.label("Lumen VR    1.8",190,821,24,ui.muted,false);
+        if(ui.note.isEmpty())ui.label("Lumen VR    1.9",190,821,24,ui.muted,false);
         else ui.fitLabel(t(ui.note),190,821,x-256,25,0xffffce86);
     }
     void back(){ui.page=ui.online?"home":"pair";ui.note="";}
@@ -275,7 +350,7 @@ final class Studio {
         ui.btn("返回",957,165,240,88,ghost,this::back);
         ui.label(ui.p2p?"无线直连":ui.wifi?"无线局域网":"USB",237,336,38,ui.mint,true);
         String band=ui.p2p&&ui.direct.frequency>0?ui.direct.frequency+" MHz    ·    ":"";
-        ui.label(band+ui.actualHz+" Hz    ·    "+ui.eye+" × "+ui.eyeHeight+"    ·    "+ui.bitrate+" Mbps",237,410,31,ui.ink,false);
+        ui.label((ui.link.udp?"UDP + FEC   ·   ":"TCP   ·   ")+band+ui.actualHz+" Hz    ·    "+ui.eye+" × "+ui.eyeHeight+"    ·    "+ui.bitrate+" Mbps",237,410,31,ui.ink,false);
         ui.label(ui.hasAudio?"PCM   /   48 kHz   ·   立体声":"音频未启用",237,475,29,ui.muted,false);
         ui.label("断开后可以重新选择连接方式",237,547,28,ui.muted,false);
         ui.btn("断开连接",234,601,455,96,0xff783749,()->{ui.disconnect();ui.mode(0);});
@@ -304,7 +379,9 @@ final class Studio {
             ui.gear();
             ui.fitLabel(t(ui.note.isEmpty()?"打开菜单不会自动暂停游戏。":ui.note),240,334,956,31,ui.note.isEmpty()?ui.muted:0xffffcd86);
             ui.btn("继续游戏",240,391,957,110,ui.mint,ui::resumeGame);
-            ui.btn("Mac 桌面",240,522,957,107,ghost,ui.workspace::open);
+            ui.btn("Mac 桌面",240,522,436,107,ghost,ui.workspace::open);
+            ui.btn(ui.voice.sending?"关闭麦克风":"麦克风",691,522,289,107,ui.voice.sending?0xffa93c4e:ghost,ui.voice::toggle);
+            ui.btn("截图",995,522,202,107,ghost,()->{if(ui.link.modern)ui.link.request("shot");});
             ui.btn(ui.mute?"取消静音":"静音",240,672,428,97,ghost,ui::toggleSound);
             ui.btn("结束游戏",766,672,431,97,0xff673a46,ui::endGame);
         }
@@ -323,6 +400,7 @@ final class Studio {
             case "home":home();break;
             case "connection":connection();break;
             case "preferences":prefs();break;
+            case "motion":motion();break;
             case "library":apps();break;
             case "launch":launch();break;
             default:

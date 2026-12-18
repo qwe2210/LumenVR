@@ -20,7 +20,7 @@ int main(){
     Manipulation drag;
     V pos={0,0,-1.67f},points[]={{-.25f,0,0},{.25f,0,0}};
     float w=2;
-    auto move=[&](int mask,int edge=0){return drag.move(mask,points,edge,pos,w,.68f,3.6f);};
+    auto move=[&](int mask){return drag.move(mask,points,pos,w,.68f,3.6f);};
     assert(!move(0));assert(move(1));
     points[0].y=.1f;assert(move(1)&&pos.y==.1f&&w==2);
     points[1].y=.1f;assert(move(3)&&pos.y==.1f&&w==2);
@@ -28,11 +28,7 @@ int main(){
     points[0].x=-.65f;points[1].x=.65f;assert(move(3)&&w==3.6f);
     assert(move(2)&&pos.x==0&&w==3.6f);
     points[1].x+=.25f;assert(move(2)&&pos.x==.25f);
-    assert(!move(0));assert(move(2,-1));
-    // A ray may point at the left rim from the right side.
-    points[1].x+=2;assert(move(2)&&w==.68f);
-    assert(!move(0));assert(move(1,1));
-    points[0].x+=2;assert(move(1)&&w==3.6f);
+    assert(!move(0));
     for(float curve:{0.f,.44f,1.10f}){
         Screen screen{2.1f,1.2f,curve};
         float u,v,t;
@@ -55,17 +51,6 @@ int main(){
         V ahead=rot(anchor.orientation,{0,0,-1});
         assert(fabsf(ahead.x+sinf(yaw))<.00001f&&ahead.y==0);
         assert(anchor.position.x==0);
-        Pose drawer=settingsAnchor(anchor);
-        for(float u:{.04f,.20f,.75f,.91f}){
-            Screen strip{1.38f,1.38f*512/1440,0};
-            V world=drawer.position+rot(drawer.orientation,strip.at(u,.44f));
-            V eye=anchor.position;
-            auto origin=mul(inv(drawer),Pose{zeroPose.orientation,eye}).position;
-            auto direction=rot(inv(drawer).orientation,world-eye);
-            float x,y,t;
-            assert(strip.intersect(origin,direction,x,y,t));
-            assert(fabsf(x-u)<.00001f&&fabsf(y-.44f)<.00001f);
-        }
     }
     // A wrist turn must move the held point even when the grip is stationary.
     Orbit orbit;
@@ -173,6 +158,6 @@ int main(){
     assert(rot(correctedYaw(zeroPose.orientation,-1),{-1,0,0}).y>0);
     assert(rot(correctedYaw(zeroPose.orientation,1),{1,0,0}).y>0);
     puts("Room travel, neutral rearm, walls, furniture, viewer-facing yaw and tilt passed");
-    puts("Stereo heading, detached settings ray, wrist rotation and off-centre grip passed");
-    puts("Contact rearming, one/two-hand capture, rim resizing, width limits and desktop hit isolation passed");
+    puts("Stereo heading, wrist rotation and off-centre grip passed");
+    puts("Contact rearming, one/two-hand capture, width limits and desktop hit isolation passed");
 }

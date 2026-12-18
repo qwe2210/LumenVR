@@ -38,9 +38,9 @@ struct RoomMotion {
     V offset{},speed{};
     XrTime last=0;
     bool armed=false;
-    int turns=0;
+    float turns=0,walkSpeed=1.70f;
     Pose stationary=zeroPose;
-    static Q yaw(int count){
+    static Q yaw(float count){
         float half=count*.261799388f; // 30 degrees per step
         return {0,sinf(half),0,cosf(half)};
     }
@@ -75,7 +75,7 @@ struct RoomMotion {
         next.z=allowed(here.z,next.z,3.87f);
         return next;
     }
-    V step(Pose head,float x,float y,XrTime time,bool visible,bool enabled,int turn=0){
+    V step(Pose head,float x,float y,XrTime time,bool visible,bool enabled,float turn=0){
         float dt=last&&time>last?std::min(.032f,float(time-last)*1.e-9f):0;
         last=time;
         stationary=zeroPose;
@@ -84,7 +84,7 @@ struct RoomMotion {
         if(turn){
             // Pivot about the current eye midpoint, even when the user has
             // physically walked away from the OpenXR tracking origin.
-            turns=(turns+turn)%12;
+            turns=fmodf(turns+turn,12.f);
             offset=current-rot(yaw(turns),head.position);
             speed=rot(yaw(turn),speed);
             stationary.orientation=yaw(-turn);
@@ -95,7 +95,7 @@ struct RoomMotion {
         if(r<.18f)armed=true;
         if(!armed||r<.18f){speed={};return {};}
         float amount=std::clamp((r-.18f)/.82f,0.f,1.f);
-        V desired=rot(mul(pose(),head).orientation,{x/r,0,-y/r})*(1.70f*amount);
+        V desired=rot(mul(pose(),head).orientation,{x/r,0,-y/r})*(walkSpeed*amount);
         speed=speed+(desired-speed)*(1-expf(-dt*13));
         V delta=limit(current,current+speed*dt)-current;
         offset=offset+delta;

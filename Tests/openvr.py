@@ -11,9 +11,11 @@ with tempfile.TemporaryDirectory(prefix="lumen-openvr-") as tmp:
     manifest={"actions":[dict(name=action(n),type=t) for n,t in [("Fire","boolean"),("Pull","vector1"),("Aim","pose")]],
         "action_sets":[{"name":base,"usage":"single"}],"default_bindings":[{"controller_type":"oculus_touch","binding_url":"touch.json"}]}
     manifest["actions"].append({"name":base+"/out/pulse","type":"vibration"})
+    manifest["actions"].append({"name":action("Hand"),"type":"skeleton","skeleton":"/skeleton/hand/right"})
     bind={"bindings":{base:{"sources":[{"path":"/user/hand/right/input/trigger","mode":"trigger",
         "inputs":{"click":{"output":action("Fire")},"pull":{"output":action("Pull")}}}],
         "haptics":[{"path":"/user/hand/right/output/haptic","output":base+"/out/pulse"}],
+        "skeleton":[{"path":"/user/hand/right/input/skeleton/right","output":action("Hand")}],
         "poses":[{"path":"/user/hand/right/pose/tip","output":action("Aim")}]}}}
     for path,doc in [("actions.json",manifest),("touch.json",bind)]:
         (root/path).write_text(json.dumps(doc))
@@ -29,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="lumen-openvr-") as tmp:
             print(arch,renderer,flush=True)
             clip=root/"video.h264"
             env=dict(os.environ,LUMEN_EYE_PX="1024",LUMEN_APP_PATH=str(app),LUMEN_TEST_SHUTDOWN="1",
-                LUMEN_ASYMMETRIC="1",LUMEN_OPENVR_PROBE="1",LUMEN_OPENVR_ROOT=str(libs/"OpenVR"),MVK_CONFIG_LOG_LEVEL="1")
+                LUMEN_ASYMMETRIC="1",LUMEN_OPENVR_PROBE="1",LUMEN_JOINT_TEST="1",LUMEN_OPENVR_ROOT=str(libs/"OpenVR"),MVK_CONFIG_LOG_LEVEL="1")
             sp.run([sys.executable,here/"smoke.py",clip,client,renderer,root/"actions.json"],env=env,check=True)
             rgb=sp.check_output([os.getenv("FFMPEG","ffmpeg"),"-loglevel","error","-xerror","-i",clip,
                 "-vf",r"select=eq(n\,9)+eq(n\,81),scale=160:80","-pix_fmt","rgb24","-fps_mode","passthrough","-f","rawvideo","pipe:1"])

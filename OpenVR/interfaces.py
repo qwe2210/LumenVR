@@ -48,7 +48,7 @@ for name in 'System Compositor Input Chaperone Settings Applications RenderModel
             # Keep their exact signatures even though the feature is unsupported.
             if (v,k) in {('IVRInput_004',name) for name in ('GetSkeletalActionData','GetSkeletalBoneData',
                     'GetSkeletalBoneDataCompressed','DecompressSkeletalBoneData','GetOriginLocalizedName')} | {('IVRInput_005','GetSkeletalSummaryData')}:
-                assert k not in ops
+                assert k not in ops or k in ("GetSkeletalActionData","GetSkeletalBoneData")
                 args=','.join(p.split()[-1] for p in par.split(','))
                 spec=('EVRInputError',par,args)
             assert par.count(',')==spec[1].count(','),(v,k,par,spec)
@@ -64,7 +64,7 @@ for ver,(base,methods,latest) in versions.items():
         default={'void':'return;','const char *':'return "";','EVRInputError':'return VRInputError_InvalidHandle;',
           'EVROverlayError':'return VROverlayError_RequestFailed;', 'EVRCompositorError':'return VRCompositorError_RequestFailed;','EVRRenderModelError':'return VRRenderModelError_NotSupported;',
           'EVRApplicationError':'return VRApplicationError_InvalidApplication;','EVRFirmwareError':'return VRFirmwareError_Fail;'}.get(ret.replace('vr::',''),'return {};')
-        body='std::lock_guard<std::recursive_mutex> lock(ops::state);return ops::'+k+'('+args+');' if k in ops else default
+        body='std::lock_guard<std::recursive_mutex> lock(ops::state);return ops::'+k+'('+args+');' if k in ops and not (ver=='IVRInput_004' and k in ('GetSkeletalActionData','GetSkeletalBoneData')) else default
         print(' static '+ret+' f'+k+'('+decl+'){'+body+'}')
         print(' virtual '+ret+' '+k+'('+decl+')'+(' override' if latest else '')+'{return f'+k+'('+args+');}')
         entries.append('reinterpret_cast<Entry>(&f'+k+')')

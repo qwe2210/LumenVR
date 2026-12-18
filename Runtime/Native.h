@@ -74,7 +74,8 @@ struct Bridge {
         char bitrate[48];snprintf(bitrate,sizeof bitrate,"LUMEN_MBPS=%d",getenv("LUMEN_MBPS")?atoi(getenv("LUMEN_MBPS")):64);
         char refresh[48];snprintf(refresh,sizeof refresh,"LUMEN_HZ=%d",initialHz);
         char telemetry[32];snprintf(telemetry,sizeof telemetry,"LUMEN_STATS=%d",getenv("LUMEN_STATS")?atoi(getenv("LUMEN_STATS")):0);
-        char preset[]="LUMEN_EYE_PX=2064";char *env[]={preset,bitrate,refresh,telemetry,nullptr};
+        char preset[48];snprintf(preset,sizeof preset,"LUMEN_EYE_PX=%d",W);
+        char codec[]="LUMEN_HEVC=1";char *env[]={preset,codec,bitrate,refresh,telemetry,nullptr};
         char *args[]={path.data(),nullptr};
         // Duplicate to high descriptors first to avoid source/destination aliases.
         int gameFD=fcntl(game,F_DUPFD_CLOEXEC,30),pipeFD=fcntl(pair[1],F_DUPFD_CLOEXEC,30),shmFD=fcntl(fd,F_DUPFD_CLOEXEC,30);

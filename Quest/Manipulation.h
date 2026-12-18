@@ -17,14 +17,6 @@ inline Pose roomAnchor(const Eye* eyes){
     return {{0,sinf(yaw),0,cosf(yaw)},(a.position+b.position)*.5f};
 }
 
-// The drawer lives under its own upright space for the entire edit. Its
-// physical dimensions and pose never depend on width, lift, distance or arc.
-inline Pose settingsAnchor(Pose origin){
-    constexpr float pitch=-.186f;
-    Pose offset={{sinf(pitch),0,0,cosf(pitch)},{0,-.52f,-1.23f}};
-    return mul(origin,offset);
-}
-
 // An orbit is defined about the user's eyes, never the original panel
 // plane. A 90 degree turn therefore has exactly the same reach as 0 degrees.
 struct Orbit {
@@ -80,33 +72,27 @@ struct Contact {
     }
 };
 
-// A controller side grip, or a pinch at the rim, moves the surface. Capture
+// A controller side grip or bottom-bar pinch moves the surface. Capture
 // the baseline again on every change in hand count to avoid a position jump.
 struct Manipulation {
     int mask=0;
     V reference{},pivot{};
     float span=0,width=0;
-    bool edge=false;
-    float direction=1;
-    void reset(){mask=0;edge=false;}
+    void reset(){mask=0;}
     static float length(V v){return sqrtf(dot(v,v));}
-    bool move(int hands,const V* points,int rim,V& pos,float& w,float lower,float upper){
+    bool move(int hands,const V* points,V& pos,float& w,float lower,float upper){
         if(!hands){reset();return false;}
         V mid=hands==3?(points[0]+points[1])*.5f:points[hands==1?0:1];
         float sep=length(points[0]-points[1]);
         if(mask!=hands){
             mask=hands;reference=mid;pivot=pos;width=w;span=std::max(.09f,sep);
-            edge=rim!=0&&mask!=3;direction=rim<0?-1:1;return true;
+            return true;
         }
         V delta=mid-reference;
-        if(edge){
-            w=std::clamp(width+2*delta.x*direction,lower,upper);
-        }else{
-            pos=pivot+delta;
-            if(hands==3){
-                w=std::clamp(width*sep/span,lower,upper);
-                pos=mid+(pivot-reference)*(w/width);
-            }
+        pos=pivot+delta;
+        if(hands==3){
+            w=std::clamp(width*sep/span,lower,upper);
+            pos=mid+(pivot-reference)*(w/width);
         }
         return true;
     }

@@ -19,18 +19,22 @@ struct Surface {
 };
 struct Scene {
     std::vector<Surface> eyes[2];
+    id<MTLTexture> depth[2]{};
+    XrRect2Di depthRect[2]{};
+    XrVector4f range[2]{};
 };
 static XrVector4f slopes(XrFovf f){
     return {tanf(f.angleLeft),tanf(f.angleRight),tanf(f.angleDown),tanf(f.angleUp)};
 }
 struct Compositor {
     struct Params {
+        XrVector4f depthRect,depthRange,target;
         Q q;
         XrVector4f offset,frustum,source,region,geometry;
         XrColor4f scale,bias;
         uint32_t shape,alpha,straight,reserved;
     };
-    static_assert(sizeof(Params)==144);
+    static_assert(sizeof(Params)==192);
     id<MTLRenderPipelineState> pipelines[2];
     bool prepare(id<MTLDevice> gpu,MTLPixelFormat fmt){
         auto &pipeline=pipelines[fmt==MTLPixelFormatBGRA8Unorm_sRGB];
@@ -40,6 +44,7 @@ struct Compositor {
 #include <metal_stdlib>
 using namespace metal;
 struct Params {
+    float4 depthRect,depthRange,target;
     float4 q,offset,frustum,source,region,geometry,scale,bias;
     uint shape,alpha,straight,reserved;
 };
@@ -65,10 +70,22 @@ vertex Vertex place(uint vertexID [[vertex_id]],constant Params &p [[buffer(0)]]
     return {float4(clip,depth*.5f,depth),uv};
 }
 fragment float4 paint(Vertex v [[stage_in]],constant Params &p [[buffer(0)]],
-                      texture2d<float> image [[texture(0)]]){
+                      texture2d<float> image [[texture(0)]],depth2d<float> depth [[texture(1)]]){
+    if(p.target.w>0.){
+        constexpr sampler nearest(coord::pixel,filter::nearest,address::clamp_to_edge);
+        float2 uv=(v.position.xy-float2(p.target.z,0.))/p.target.xy;
+        float z=depth.sample(nearest,p.depthRect.xy+uv*p.depthRect.zw);
+        float t=clamp((z-p.depthRange.x)*p.depthRange.y,0.f,1.f);
+        // Fragment w is reciprocal eye-space distance. Works for reverse-Z too.
+        if(mix(p.depthRange.z,p.depthRange.w,t)>v.position.w+.0001f)discard_fragment();
+    }
     constexpr sampler filtering(coord::pixel,filter::linear,address::clamp_to_edge);
     float2 a=p.region.xy,b=a+p.region.zw;
     float2 pixel=clamp(mix(a,b,v.uv),min(a,b)+.5f,max(a,b)-.5f);
+    if(p.reserved && !p.shape){
+        float2 coarse=a+floor((pixel-a)*.5)*2.+1.;
+        pixel=mix(pixel,coarse,smoothstep(.26,.55,length(v.uv-.5)));
+    }
     float4 c=image.sample(filtering,pixel);
     if(!p.alpha)c.a=1;
     else if(p.straight)c.rgb*=c.a;
@@ -96,17 +113,25 @@ fragment float4 paint(Vertex v [[stage_in]],constant Params &p [[buffer(0)]],
         for(unsigned i=0;i<2;++i){
             MTLViewport viewport={double(i*W),0,double(W),double(H),0,1};
             [render setViewport:viewport];[render setScissorRect:MTLScissorRect{size_t(i*W),0,size_t(W),size_t(H)}];
+            bool projected=false;
+            [render setFragmentTexture:layers.depth[i] atIndex:1];
             for(const auto& layer:layers.eyes[i]){
                 auto pose=mul(inv(eyes[i].pose),layer.world);
                 auto r=layer.crop;
                 Params p{};
+                if(projected&&layers.depth[i]&&layer.shape!=Surface::Projection&&!layer.infinite){
+                    auto d=layers.depthRect[i];
+                    p.depthRect={float(d.offset.x),float(d.offset.y),float(d.extent.width),float(d.extent.height)};
+                    p.depthRange=layers.range[i];p.target={float(W),float(H),float(i*W),1};
+                }
+                if(layer.shape==Surface::Projection)projected=true;
                 p.q=pose.orientation;
                 if(layer.shape!=Surface::Projection&&!layer.infinite)
                     p.offset={pose.position.x,pose.position.y,pose.position.z,0};
                 p.frustum=slopes(eyes[i].fov);p.source=slopes(layer.fov);
                 p.region={float(r.offset.x),float(r.offset.y),float(r.extent.width),float(r.extent.height)};
                 p.geometry={layer.width,layer.height,layer.radius,layer.arc};
-                p.shape=layer.shape;p.alpha=layer.useAlpha;p.straight=layer.straight;
+                p.reserved=foveaEnabled;p.shape=layer.shape;p.alpha=layer.useAlpha;p.straight=layer.straight;
                 p.scale=layer.scale;p.bias=layer.bias;
                 uint32_t steps=layer.shape==Surface::Cylinder?std::max(4u,uint32_t(ceilf(layer.arc*40))):1u;
                 [render setVertexBytes:&p length:sizeof p atIndex:0];[render setVertexBytes:&steps length:4 atIndex:1];

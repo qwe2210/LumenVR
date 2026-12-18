@@ -2,6 +2,16 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+## [v1.9.0](https://github.com/qwe2210/LumenVR/releases/tag/v1.9.0) · Build 25
+
+- Point at any of three panels, move two independently, or drag an upper-right handle to resize around the center. Individual Mac windows support rounded corner masks and input when the host permits control. Each toolbar includes Reset position and Exit desktop.
+- 可直接操作三个面板，双手分别移动两个面板，拖动右上角，围绕窗口中心等比缩放。单独共享的 Mac 窗口支持透明圆角，在主机允许控制后可操作内容。每个工具栏都提供「重置位置」和「退出桌面」。
+
+- Add optional UDP media and parity repair, stream presets, live picture adjustments, game hand joints, multiple desktop sources, microphone return and device management. See the [1.9 guide](GUIDE-1.9.md) for limitations.
+- 新增可选无线 UDP 媒体传输与丢包恢复、串流预设和游戏内画面调节、手部关节、多屏桌面、麦克风回传及设备管理。详见[1.9 指南](GUIDE-1.9.zh-CN.md)。
+- Reduce Quest AVC decoder buffering when the host sends high-rate video without frame ordering information. Preserve decoder startup and present the newest completed image from a burst.
+- 补全部分高刷新率 H.264 视频缺少的显示顺序声明，减少头显预缓冲。保留解码启动所需的参考帧，优先显示同批次中的最新画面。
+
 ## [v1.8.0](https://github.com/qwe2210/LumenVR/releases/tag/v1.8.0)
 
 - Quest build 24 replaces build 23 in this release. Walk and turn in the lodge and loft before pairing and after a disconnect. The room movement switch still applies. Games, Minimal and Passthrough retain their existing behavior.

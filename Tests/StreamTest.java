@@ -82,8 +82,9 @@ public class StreamTest {
             if(!welcome.contains("games")||!welcome.contains("Fixture"))throw new IOException("Missing library");
             msg("{\"op\":\"play\",\"game\":\"9999\"}");if(!readMsg().contains("error"))throw new IOException();
             msg("{\"op\":\"play\",\"game\":\"0\"}");send(tracking(0));
+            boolean hevc=welcome.matches("(?s).*\"codec\"\\s*:\\s*\"hevc\".*");
             int frames=0,audio=0;long start=0,total=0;
-            try(var pts=new PrintWriter(base+".pts");var v=new BufferedOutputStream(new FileOutputStream(base+".h264"));var a=new BufferedOutputStream(new FileOutputStream(base+".pcm"))){
+            try(var pts=new PrintWriter(base+".pts");var v=new BufferedOutputStream(new FileOutputStream(base+(hevc?".hevc":".h264")));var a=new BufferedOutputStream(new FileOutputStream(base+".pcm"))){
                 while(true){
                     byte[] data=recv();
                     if(data[0]==4){
@@ -91,6 +92,7 @@ public class StreamTest {
                         a.write(data,1,1920);audio++;
                     }else if(data[0]==3){
                         if(data[89]!=0||data[92]!=1)throw new IOException();
+                        if(frames==0&&(data[93]==0x40)!=hevc)throw new IOException("Unexpected stream codec");
                         v.write(data,89,data.length-89);
                         total+=data.length-89;
                         if(frames++==0)start=System.nanoTime();

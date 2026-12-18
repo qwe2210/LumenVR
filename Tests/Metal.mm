@@ -137,19 +137,20 @@ struct EyeTarget {
         images.resize(n, {XR_TYPE_SWAPCHAIN_IMAGE_METAL_KHR});
         XR(xrEnumerateSwapchainImages(chain, n, &n, (XrSwapchainImageBaseHeader*)images.data()));
     }
-    XrCompositionLayerProjectionView render(Metal& gpu, const XrView& view, BoardView board) {
+    XrCompositionLayerProjectionView render(Metal& gpu, const XrView& view, BoardView board,float scale) {
         uint32_t index = 0;
         XrSwapchainImageAcquireInfo ac{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, XR_INFINITE_DURATION};
         XrSwapchainImageReleaseInfo re{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         XR(xrAcquireSwapchainImage(chain, &ac, &index));
         XR(xrWaitSwapchainImage(chain, &wi));
-        gpu.draw((__bridge id<MTLTexture>)images[index].texture, board);
+        XrExtent2Di renderSize{int(size.width*scale)&~1,int(size.height*scale)&~1};
+        gpu.draw((__bridge id<MTLTexture>)images[index].texture, board,renderSize.width,renderSize.height);
         XR(xrReleaseSwapchainImage(chain, &re));
         XrCompositionLayerProjectionView p{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
         p.pose = view.pose;
         p.fov = view.fov;
-        p.subImage = {chain, {{0,0}, size}, 0};
+        p.subImage = {chain, {{0,0}, renderSize}, 0};
         return p;
     }
 };
@@ -176,12 +177,20 @@ int main(int argc, char** argv) {
         ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1,0,34);
         ci.enabledExtensionCount = 1;
         ci.enabledExtensionNames = &ext;
+        bool probeHands=getenv("LUMEN_JOINT_TEST");
+        const char* jointExtensions[]={ext,XR_EXT_HAND_TRACKING_EXTENSION_NAME,XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME};
+        if(probeHands){ci.enabledExtensionCount=3;ci.enabledExtensionNames=jointExtensions;}
 #ifdef LUMEN_LAYERS
         const char* all[]={ext,XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,XR_KHR_COMPOSITION_LAYER_COLOR_SCALE_BIAS_EXTENSION_NAME};
         ci.enabledExtensionCount=3;ci.enabledExtensionNames=all;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,1,0);
 #endif
         XrInstance xr{};
         XR(xrCreateInstance(&ci, &xr));
+        float (*scale)()=nullptr;
+        if(getenv("LUMEN_DYNAMIC")&&atoi(getenv("LUMEN_DYNAMIC"))){
+            XR(xrGetInstanceProcAddr(xr,"lumenRenderScale",(PFN_xrVoidFunction*)&scale));
+            CHECK(scale&&scale()>0&&scale()<=1);
+        }
         XrInstanceProperties props{XR_TYPE_INSTANCE_PROPERTIES};
         XR(xrGetInstanceProperties(xr, &props));
         fprintf(stderr, "Runtime: %s\n", props.runtimeName);
@@ -191,6 +200,21 @@ int main(int argc, char** argv) {
         Metal gpu{};
         XrSession session = gpu.createSession(xr, sys);
         if(getenv("LUMEN_HALF_TEST"))probeSwapchains(session,MTLPixelFormatRGBA16Float,MTLPixelFormatDepth32Float);
+        PFN_xrCreateHandTrackerEXT createHand{};
+        PFN_xrLocateHandJointsEXT locateHand{};
+        PFN_xrDestroyHandTrackerEXT destroyHand{};
+        XrHandTrackerEXT trackers[2]{};
+        if(probeHands){
+            XR(xrGetInstanceProcAddr(xr,"xrCreateHandTrackerEXT",(PFN_xrVoidFunction*)&createHand));
+            XR(xrGetInstanceProcAddr(xr,"xrLocateHandJointsEXT",(PFN_xrVoidFunction*)&locateHand));
+            XR(xrGetInstanceProcAddr(xr,"xrDestroyHandTrackerEXT",(PFN_xrVoidFunction*)&destroyHand));
+            for(int j=0;j<2;j++){
+                XrHandTrackerCreateInfoEXT c{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT};
+                c.hand=j?XR_HAND_RIGHT_EXT:XR_HAND_LEFT_EXT;c.handJointSet=XR_HAND_JOINT_SET_DEFAULT_EXT;
+                XR(createHand(session,&c,&trackers[j]));
+            }
+            probeSwapchains(session,MTLPixelFormatRGB10A2Unorm,MTLPixelFormatDepth16Unorm);
+        }
         Input input;
         input.attach(xr, session);
         XrReferenceSpaceCreateInfo ref{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
@@ -252,6 +276,22 @@ int main(int argc, char** argv) {
                 fflush(stdout);
             }
             input.update(session);
+            if(probeHands)for(int j=0;j<2;++j){
+                XrHandJointsLocateInfoEXT info{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT,nullptr,space,state.predictedDisplayTime};
+                XrHandJointLocationEXT joints[26]{};
+                XrHandJointLocationsEXT result{XR_TYPE_HAND_JOINT_LOCATIONS_EXT,nullptr,0,26,joints};
+                XR(locateHand(trackers[j],&info,&result));
+                if(frame==15||frame==78){
+                    CHECK(result.isActive&&joints[25].locationFlags==15);
+                    CHECK(fabs(joints[25].pose.position.x-(j?.2f:-.2f))<.001f);
+                    CHECK(fabs(joints[25].pose.position.y-.25f)<.001f);
+                    fprintf(stderr,"Joint test active on hand %d at %d\n",j,int(frame));
+                }
+                if(frame==47){
+                    CHECK(!result.isActive&&!joints[25].locationFlags);
+                    fprintf(stderr,"Joint test cleared stale hand %d\n",j);
+                }
+            }
             XrCompositionLayerProjectionView proj[2]{};
             XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION, nullptr, 0, space, 2, proj};
             auto* base = (const XrCompositionLayerBaseHeader*)&layer;
@@ -268,7 +308,7 @@ int main(int argc, char** argv) {
                     for (int eye=0; eye<2; ++eye) {
                         auto b = board.project(views[eye], frame);
                         b.right.w = input.pressed ? 1.f : 0.f;
-                        proj[eye] = targets[eye].render(gpu, views[eye], b);
+                        proj[eye] = targets[eye].render(gpu, views[eye], b,scale?scale():1.f);
                     }
                     end.layerCount = 1;
                     end.layers = &base;
@@ -290,6 +330,7 @@ int main(int argc, char** argv) {
 #endif
         for (auto& target : targets) XR(xrDestroySwapchain(target.chain));
         XR(xrDestroySpace(space));
+        if(probeHands)for(auto tracker:trackers)XR(destroyHand(tracker));
         XR(xrDestroySession(session));
         XR(xrDestroyAction(input.trigger));
         XR(xrDestroyAction(input.pulse));

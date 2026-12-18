@@ -35,6 +35,10 @@ public final class Handshake {
         PublicKey remote=KeyFactory.getInstance("EC").generatePublic(
             new ECPublicKeySpec(peer,((ECPublicKey)ephemeral.getPublic()).getParams()));
         KeyAgreement ka=KeyAgreement.getInstance("ECDH");ka.init(ephemeral.getPrivate());ka.doPhase(remote,true);
+        if(mode==LAN&&credential.length()==76){
+            out.write(5);out.writeBytes(credential.substring(0,32));
+            credential=credential.substring(32);
+        }
         byte[] client=point(ephemeral.getPublic());out.write(client);out.flush();
         transcript=java.nio.ByteBuffer.allocate(135).putInt(0x4c554d32).put((byte)mode).put(server).put(client).array();
         byte[] salt=MessageDigest.getInstance("SHA-256").digest(transcript);

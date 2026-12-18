@@ -155,7 +155,7 @@ static bool GetPlayAreaRect(HmdQuad_t* q){
     for(int i=0;i<4;i++)q->vCorners[i]={{(i==0||i==3?-.5f:.5f)*w,0,(i<2?-.5f:.5f)*h}};
     return true;
 }
-static const char* GetRuntimeVersion(){return "Lumen 1.6.0";}
+static const char* GetRuntimeVersion(){return "Lumen 1.9.0";}
 static EVRInitError SetSDKVersion(uint32_t,uint32_t,uint32_t){return VRInitError_None;}
 static uint32_t GetStringTrackedDeviceProperty(uint32_t i,ETrackedDeviceProperty key,char *buf,uint32_t n,ETrackedPropertyError *err){
     if(err)*err=TrackedProp_Success;const char* v=nullptr;

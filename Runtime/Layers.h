@@ -61,6 +61,27 @@ static XrResult composeFrame(const XrFrameEndInfo* end){
                     const auto& v=p->views[i];
                     if(v.type!=XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW||!validFov(v.fov))return XR_ERROR_LAYER_INVALID;
                     if(!goodPose(v.pose))return XR_ERROR_POSE_INVALID;
+                    for(auto ext=(const XrBaseInStructure*)v.next;ext;ext=ext->next){
+                        if(ext->type!=XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR)continue;
+                        auto d=(const XrCompositionLayerDepthInfoKHR*)ext;
+                        const auto &sub=d->subImage;auto chain=sub.swapchain;auto area=sub.imageRect;
+                        if(!enabled(XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME)||!chains.count(chain)||
+                           !chain->depth||chain->released<0||!(d->minDepth>=0&&d->maxDepth<=1&&d->minDepth<=d->maxDepth)||
+                           !(d->nearZ>0&&d->farZ>0&&d->farZ!=d->nearZ))return XR_ERROR_LAYER_INVALID;
+                        if(sub.imageArrayIndex>=chain->layers||area.offset.x<0||area.offset.y<0||
+                            area.extent.width<1||area.extent.height<1||
+                            int64_t(area.offset.x)+area.extent.width>chain->width||
+                            int64_t(area.offset.y)+area.extent.height>chain->height)return XR_ERROR_SWAPCHAIN_RECT_INVALID;
+                        if(graphics==API::metal&&firstProjection&&d->minDepth<d->maxDepth){
+                            auto texture=chain->tex[chain->released];
+                            if(texture.textureType==MTLTextureType2DArray)
+                                texture=[texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D
+                                    levels:NSMakeRange(0,1) slices:NSMakeRange(sub.imageArrayIndex,1)];
+                            if(!texture)return XR_ERROR_LAYER_INVALID;
+                            scene.depth[i]=texture;scene.depthRect[i]=area;
+                            scene.range[i]={d->minDepth,1.f/(d->maxDepth-d->minDepth),1.f/d->nearZ,1.f/d->farZ};
+                        }
+                    }
                     auto s=common;
                     auto rc=resolveImage(v.subImage,2*index+i,s);if(XR_FAILED(rc))return rc;
                     s.world=mul(origin.pose,v.pose);s.fov=v.fov;

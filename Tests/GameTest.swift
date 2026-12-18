@@ -1,6 +1,13 @@
 import Foundation
 @main struct GameTests {
     static func main() throws {
+        precondition(EyeProfile.profile(2064).format(1)=="HEVC")
+        precondition(EyeProfile.profile(1920).format(1)=="H.264")
+        precondition(EyeProfile.profile(1280).format(2)=="HEVC")
+        precondition(EyeProfile.profile(1280).format(0)=="H.264")
+        #if arch(arm64)
+        precondition(EyeProfile.profile(1920).format(0)=="HEVC")
+        #endif
         let cwd=URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
         let res=cwd.appendingPathComponent("build/Lumen.app/Contents/Resources")
         let lock=NSLock()

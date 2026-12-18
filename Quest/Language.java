@@ -7,6 +7,43 @@ final class Language {
     static String t(String text){
         if(!english)return text;
         switch(text){
+            case "已记住这台 Mac":return "Mac remembered";
+            case "保存失败":return "Could not save";
+            case "忘记":return "Forget";
+            case "已信任 · 直接进入":return "Trusted · Connect";
+            case "麦克风已停止":return "Microphone stopped";
+            case "请在 Mac 启用虚拟麦克风":return "Enable the virtual microphone on Mac";
+            case "授权后请再次开启麦克风":return "Enable the mic again after granting access";
+            case "截图已请求":return "Screenshot requested";
+            case "请在 Mac 允许截图或稍后重试":return "Allow screenshots on Mac or try again later";
+            case "画面与语音":return "Video & voice";
+            case "移动与设备":return "Motion & devices";
+            case "移动速度":return "Walking speed";
+            case "转向角度":return "Turn angle";
+            case "连续":return "Smooth";
+            case "已记住的 Mac":return "Trusted Macs";
+            case "暂无已记住的设备":return "No saved devices";
+            case "在 Mac 连接设置中授权免码重连。":return "Allow trusted reconnect in Devices & tools on your Mac.";
+            case "亮度":return "Brightness";
+            case "对比度":return "Contrast";
+            case "饱和度":return "Saturation";
+            case "锐化":return "Sharpness";
+            case "码率上限":return "Bitrate cap";
+            case "麦克风增益":return "Mic gain";
+            case "麦克风":return "Microphone";
+            case "关闭麦克风":return "Mute mic";
+            case "按住左手 Y 说话":return "Hold left Y to talk";
+            case "系统降噪（下次开启生效）":return "Noise reduction on next mic start";
+            case "截图":return "Screenshot";
+            case "窗口":return "Panels";
+            case "保存布局":return "Save layout";
+            case "恢复":return "Restore";
+            case "最小化":return "Minimize";
+            case "固定到游戏":return "Pin in game";
+            case "全部关闭":return "Close all";
+            case "拼音":return "Pinyin";
+            case "拼音模式需先在 Mac 选中拼音输入法。":return "Select Pinyin as the input source on Mac first.";
+
             case "左摇杆移动 · 右摇杆转向":return "Left stick to move · Right stick to turn";
             case "菜单倾角":return "Menu tilt";
             case "抬高左侧":return "Lift left";
@@ -166,7 +203,10 @@ final class Language {
             case "密码需要 8–63 个英文字符、数字或符号":return "Password must contain 8–63 printable ASCII characters.";
             case "未能加密保存，请在头显上重试":return "Secure storage failed. Try again on Quest.";
             case "正在打开桌面…":return "Opening desktop…";
-            case "屏幕":return "Screen";
+            case "重置位置":return "Reset position";
+            case "全部归位":return "Reset all";
+            case "退出桌面":return "Exit desktop";
+            case "拖动右上角缩放，抓住下方横条移动。":return "Drag the top-right corner to resize. Grab the bar below to move.";
             case "键盘":return "Keyboard";
             case "右键":return "Right click";
             case "居中":return "Center";
@@ -202,7 +242,6 @@ final class Language {
             case "正在协商刷新率":return "Setting refresh rate";
             case "性能面板":return "Performance panel";
             case "正在恢复游戏":return "Reconnecting to game";
-            case "拖动边框调整大小":return "Drag the edge to resize";
             default:return text;
         }
     }

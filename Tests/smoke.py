@@ -29,6 +29,7 @@ start=time.monotonic()
 record=open(os.environ["LUMEN_RECORD_PACKETS"],"wb") if os.getenv("LUMEN_RECORD_PACKETS") else None
 try:
     vr=os.getenv("LUMEN_OPENVR_PROBE")
+    fingers=os.getenv("LUMEN_JOINT_TEST")
     pulses=[]
     layers=os.getenv("LUMEN_LAYER_TEST")
     with open(sys.argv[1] if len(sys.argv)>1 else os.devnull,'wb') as f:
@@ -40,10 +41,19 @@ try:
             if layers:
                 for pos in (24,68):struct.pack_into('<f',sample,pos,i*.0001)
             if layers and 78<=i<87:sample[145-1:145+3]=struct.pack("<f",1.)
-            if vr or layers:
+            if vr or layers or fingers:
                 sample[163]|=128
                 sample+=b''.join(struct.pack('<6fI',j+1,0,0,0,1,0,3) for j in range(5))
                 sample+=struct.pack('<10fIIf',0,0,0,1,0,-1.7,0,2,3,-1.7,23|(32 if layers and 14<=i<20 else 0),1,0)
+            if fingers:
+                if i==12:sample[423]|=1
+                if i<36 or i>=62:
+                    sample[163]|=64
+                    for side in (-1,1):
+                        for joint in range(26):
+                            sample+=struct.pack("<8fI",0,0,0,1,.2*side,.01*joint,-.35,.007,15)
+                    assert len(sample)==2304
+                    host.sendall(sample[:320]);host.sendall(sample[320:700]);sample=sample[700:]
             host.sendall(sample)
             while True:
                 length,=struct.unpack('!I',read(4))
@@ -55,7 +65,7 @@ try:
             f.write(b[88:])
             if record:record.write(struct.pack('!I',len(b)+1)+bytes([3])+b)
             if not i:
-                hevc=os.getenv('LUMEN_EYE_PX')=='2064'
+                hevc=os.getenv('LUMEN_EYE_PX')=='2064' or os.getenv('LUMEN_HEVC')=='1'
                 assert (b[92]==0x40 if hevc else b[92]&31==7), 'Expected codec parameter sets'
                 print('First frame:',length,'HEVC' if hevc else 'AVC')
             if i==10:start=time.monotonic()

@@ -88,13 +88,18 @@ int main(int argc,char**argv){
         auto submit=(LegacySubmit)compat[5];
         assert(!VR_GetGenericInterface("IVRSystem_999",&e)&&e);
         assert(!input->SetActionManifestPath(argv[2]));
-        VRActiveActionSet_t set{};VRActionHandle_t fire{},pull{},aim{},buzz{};VRInputValueHandle_t hand{};
+        VRActiveActionSet_t set{};VRActionHandle_t fire{},pull{},aim{},buzz{},skeleton{};VRInputValueHandle_t hand{};
         assert(!input->GetActionSetHandle("/actions/play",&set.ulActionSet));
         assert(!input->GetActionHandle("/actions/play/in/Fire",&fire));
         assert(!input->GetActionHandle("/actions/play/in/Pull",&pull));
         assert(!input->GetActionHandle("/actions/play/in/Aim",&aim));
         assert(!input->GetActionHandle("/actions/play/out/pulse",&buzz));
         assert(!input->GetInputSourceHandle("/user/hand/right",&hand));
+        assert(!input->GetActionHandle("/actions/play/in/Hand",&skeleton));
+        uint32_t bones=0;BoneIndex_t parents[31]{};
+        assert(!input->GetBoneCount(skeleton,&bones)&&bones==31);
+        assert(!input->GetBoneHierarchy(skeleton,parents,31)&&parents[0]==-1&&parents[7]==6);
+        int observed=0;
         Texture_t eyes[2]{};id<MTLTexture> tex[2];CGLContextObj ctx=nullptr;GLuint names[2];VkTest vk;
         bool vulkan=!strcmp(argv[1],"Vulkan"),opengl=!strcmp(argv[1],"OpenGL");
         if(vulkan)vk.init(system);
@@ -138,6 +143,20 @@ int main(int argc,char**argv){
         while(!comp->WaitGetPoses(poses,3,nullptr,0)){
             assert(poses[0].bPoseIsValid);
             assert(!input->UpdateActionState(&set,sizeof set,1));
+            InputSkeletalActionData_t handState{};
+            assert(!input->GetSkeletalActionData(skeleton,&handState,sizeof handState));
+            VRBoneTransform_t fingers[31]{};
+            auto status=input->GetSkeletalBoneData(skeleton,VRSkeletalTransformSpace_Model,VRSkeletalMotionRange_WithoutController,fingers,31);
+            if(handState.bActive){
+                assert(!status&&handState.activeOrigin==hand);
+                assert(fingers[7].position.v[1]>.069f&&fingers[7].position.v[1]<.071f);
+                assert(!input->GetSkeletalBoneData(skeleton,VRSkeletalTransformSpace_Parent,VRSkeletalMotionRange_WithoutController,fingers,31));
+                assert(fingers[7].position.v[1]>.009f&&fingers[7].position.v[1]<.011f);
+                if(observed==0||observed==2)observed++;
+            }else{
+                assert(status==VRInputError_NoData);
+                if(observed==1)observed++;
+            }
             InputDigitalActionData_t d{};InputAnalogActionData_t a{};InputPoseActionData_t p{};
             assert(!input->GetDigitalActionData(fire,&d,sizeof d,hand));
             assert(!input->GetAnalogActionData(pull,&a,sizeof a,hand));
@@ -169,6 +188,6 @@ int main(int argc,char**argv){
         assert(!layers->ClearOverlayTexture(panel)&&!layers->DestroyOverlay(panel));
         VR_Shutdown();
         if(ctx){glDeleteTextures(2,names);CGLSetCurrentContext(nullptr);CGLReleaseContext(ctx);}
-        assert(fired&&frames>=100);fprintf(stderr,"OpenVR %s: pose, actions, legacy controls, ABI OK\n",argv[1]);
+        assert(observed==3&&fired&&frames>=100);fprintf(stderr,"OpenVR %s: pose, actions, legacy controls, ABI OK\n",argv[1]);
     }
 }

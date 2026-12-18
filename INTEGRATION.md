@@ -22,6 +22,13 @@ Use a loader that honors `XR_RUNTIME_JSON`. Some signed programs restrict librar
 | Vulkan | Prefer `XR_KHR_vulkan_enable2`. Enable the requested device extensions and export Metal textures via `VK_EXT_metal_objects`. A game using a Vulkan loader must supply it. The Mac app includes MoltenVK. |
 | OpenGL | Use `XR_KHR_opengl_enable` and `XR_LUMEN_opengl_cgl`. Supply a current Core CGL context and keep it alive. The bridge handles the vertical conversion. See [the binding](Shared/LumenOpenGL.h). |
 
+### Hand tracking, depth and dynamic rendering in 1.9
+
+- Enumerate and enable `XR_EXT_hand_tracking`, create a default tracker per hand and call `xrLocateHandJointsEXT` with a valid base space, display time and 26 slots. Check `isActive` and per-joint validity before drawing. Joint velocities are marked unavailable. When inactive, release hand actions and accept controller input. See [the test client](Tests/Metal.mm).
+- With `XR_KHR_composition_layer_depth`, attach depth info to each projection view. Use matching color and depth subimages, a valid depth range and near/far distances. Only the Metal compositor currently uses first-projection depth for occlusion.
+- For optional dynamic scaling, look up `lumenRenderScale` through the active Lumen runtime. Its type is `float (*)()`. Keep a scale of 1 if unavailable. Use the same scale for viewport and subimage extent. See [Panel.h](Tests/Panel.h). This hook is specific to Lumen.
+- For OpenVR skeletal input, declare a skeleton action and corresponding hand binding. Query activity before requesting model or parent transforms. The 31-bone result has partial tracking quality. [openvr.py](Tests/openvr.py) provides an example manifest and binding, [OpenVR.mm](Tests/OpenVR.mm) exercises both spaces.
+
 ### OpenVR
 
 Automatic mode sets `VR_OVERRIDE` for this process. Use a compatible Valve loader or link the test client against the local API library. See [OpenVRBoard.mm](Tests/OpenVRBoard.mm). Initialize a scene application, wait for poses, apply each eye-to-head transform, render with the per-eye projection, submit once per eye and call `VR_Shutdown` at exit.
@@ -53,6 +60,8 @@ Test a trusted app using synthetic tracking from the repository root with `pytho
 For a headset check, launch the Layers or OpenVR board through the library. The center cross and upper label should remain fixed, the lower curved strip should follow the head and either trigger should change the accent color. Exit through the left ☰ menu if the view is uncomfortable.
 
 ## 中文接入要点
+
+1.9 的 OpenXR 游戏可启用 `XR_EXT_hand_tracking`，为双手分别创建追踪器，按每手 26 个关节读取。先检查活动状态和每个关节的有效位。关节速度暂不可用。OpenVR 示例提供骨骼动作、绑定及父节点和模型空间的调用方法。发生追踪丢失时请释放手势动作。Metal 的首个投影可用深度遮挡面板，其他接口仅校验深度信息。可选的 `lumenRenderScale` 是 Lumen 专用函数，找不到时保持比例 1。
 
 从 Lumen 应用库启动可信的 Mac VR 程序。若应用另有启动器，需将环境变量和文件描述符 27 传到实际渲染进程。游戏通过标准接口读取输入、提交画面，运行时负责传输。每次只使用一套 API。
 

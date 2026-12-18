@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreVideo
 
 @main struct DesktopTest {
     static func main() {
@@ -15,6 +16,38 @@ import CoreGraphics
         precondition(DesktopPointer.position(0,0,bounds)==CGPoint(x:-1200,y:100))
         precondition(DesktopPointer.position(1,1,bounds)==CGPoint(x:-1,y:899))
         for bad in [Double.nan,.infinity,-1,1.001] {precondition(DesktopPointer.position(bad,0,bounds)==nil)}
+        let source=DeskSource(display:0,window:101,pid:202,title:"Test")
+        let front=WindowGate.Entry(number:103,pid:202,rect:CGRect(x:-1100,y:150,width:250,height:350))
+        let target=WindowGate.Entry(number:101,pid:202,rect:bounds)
+        let replaced=WindowGate.Entry(number:101,pid:999,rect:bounds)
+        let click:Message=["x":0.2,"y":0.2,"button":1]
+        precondition(WindowGate.target(source,[target],click)==bounds)
+        precondition(WindowGate.target(source,[front,target],click)==nil)
+        let overlay=WindowGate.Entry(number:106,pid:303,rect:bounds,layer:15)
+        precondition(WindowGate.target(source,[overlay,target],click)==nil)
+        precondition(WindowGate.target(source,[overlay,target],click,verifiedOverlay:true)==bounds)
+        precondition(WindowGate.target(source,[overlay,front,target],click,verifiedOverlay:true)==nil)
+        precondition(WindowGate.target(source,[overlay,replaced],click,verifiedOverlay:true)==nil)
+        precondition(WindowGate.target(source,[front,target],["x":0.8,"y":0.5])==bounds)
+        precondition(WindowGate.target(source,[replaced],click)==nil)
+        precondition(WindowGate.target(source,[target],["x":Double.nan,"y":0.2])==nil)
+        precondition(WindowGate.target(source,[target],["key":"CmdTab"])==nil)
+        let twin=WindowGate.Entry(number:105,pid:202,rect:bounds)
+        precondition(WindowGate.target(source,[target,twin],["key":"A"])==nil)
+        precondition(WindowGate.target(source,[target],["key":"A"])==bounds)
+        var buffer:CVPixelBuffer?
+        precondition(CVPixelBufferCreate(nil,128,96,kCVPixelFormatType_32BGRA,nil,&buffer)==kCVReturnSuccess)
+        let pixels=buffer!
+        CVPixelBufferLockBaseAddress(pixels,[])
+        let stride=CVPixelBufferGetBytesPerRow(pixels)
+        let ptr=CVPixelBufferGetBaseAddress(pixels)!.assumingMemoryBound(to:UInt8.self)
+        memset(ptr,0,stride*96)
+        for y in 0..<96 {for x in 0..<128 {ptr[y*stride+x*4+3]=255}}
+        for d in 0..<5 {ptr[d*stride+(127-d)*4+3]=0}
+        for d in 0..<3 {ptr[(95-d)*stride+d*4+3]=0}
+        CVPixelBufferUnlockBaseAddress(pixels,[])
+        precondition(DesktopSession.windowCorners(pixels)==[3,21,14,3])
+        print("Window ownership, occlusion, invalid input and alpha-only corner detection OK")
         var budget=Budget(64)
         for _ in 0..<4 {budget.update(writeMS:1,rtt:3,late:0,hz:90)}
         for _ in 0..<2 {budget.update(writeMS:10,rtt:45,late:5,hz:90)}

@@ -56,7 +56,41 @@ func sessionKey(_ pin:String,_ salt:Data) -> SymmetricKey {
     precondition(status==0)
     return SymmetricKey(data:key)
 }
+// Enrolment is explicit on the Mac and bound to the peer signing key.
+// An IP address is a discovery hint, never a credential.
+enum LANTrust {
+    static let service=(Bundle.main.bundleIdentifier ?? "studio.lumen.host")+".lan.v1"
+    static var ids:[String:String]{UserDefaults.standard.dictionary(forKey:"paired19") as? [String:String] ?? [:]}
+    static func query(_ id:String)->[String:Any]{
+        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:id]
+    }
+    static func revoke(_ id:String){
+        var all=ids;all[id]=nil
+        UserDefaults.standard.set(all,forKey:"paired19")
+        SecItemDelete(query(id) as CFDictionary)
+    }
+    static func add(_ device:String)->String?{
+        let id=randomBytes(16).map{String(format:"%02x",$0)}.joined()
+        let pin=randomBytes(32).base64EncodedString()
+        var q=query(id)
+        q[kSecValueData as String]=Data(pin.utf8)
+        q[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else{return nil}
+        for (old,peer) in ids where peer==device {revoke(old)}
+        var all=ids;all[id]=device;UserDefaults.standard.set(all,forKey:"paired19")
+        return id+pin
+    }
+    static func get(_ id:String)->String?{
+        guard ids[id] != nil else{return nil}
+        var q=query(id)
+        q[kSecReturnData as String]=true
+        var item:CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary,&item)==errSecSuccess,let d=item as? Data,d.count==44 else{return nil}
+        return String(data:d,encoding:.utf8)
+    }
+}
 final class Channel {
+    private(set) var enrolled:String?
     let fd:Int32
     let key:SymmetricKey
     private var tx:UInt64=0, rx:UInt64=0
@@ -70,7 +104,15 @@ final class Channel {
             let ephemeral=P256.KeyAgreement.PrivateKey()
             let hello=Data("LUM2".utf8)+Data([mode.rawValue])+ephemeral.publicKey.x963Representation
             try output(fd,hello)
-            let client=try receive(fd,65)
+            var credential=credential
+            var client=try receive(fd,1)
+            if mode == .lan && client.first==5 {
+                let id=String(decoding:try receive(fd,32),as:UTF8.self)
+                guard let token=LANTrust.get(id) else{throw Failure.invalid}
+                credential=token;enrolled=id
+                client=try receive(fd,1)
+            }
+            client += try receive(fd,64)
             let peer=try P256.KeyAgreement.PublicKey(x963Representation:client)
             let shared=try ephemeral.sharedSecretFromKeyAgreement(with:peer)
             transcript=hello+client
@@ -93,9 +135,24 @@ final class Channel {
         return Data(SHA256.hash(data:rawKey)).base64EncodedString()
     }
     deinit {close(fd)}
-    func send(_ type:UInt8,_ data:Data,allow:()->Bool={true}) throws {
+    private var lane:MediaLane?
+    private var attempted=false
+    func probe(_ port:Int){
+        lock.withLock{if !attempted {attempted=true;lane=MediaLane(fd,port)}}
+    }
+    func validate(_ proof:String)->Bool {
+        lock.withLock{
+            guard let lane,!lane.active,proof==lane.proof.base64EncodedString() else{return false}
+            lane.active=true;return true
+        }
+    }
+    func tcpOnly(){lock.withLock{lane=nil}}
+    func send(_ originalType:UInt8,_ originalData:Data,allow:()->Bool={true}) throws {
         lock.lock(); defer {lock.unlock()}
         guard allow() else{return}
+        let tag=try lane?.packet(originalType,originalData,key:key)
+        let type:UInt8=tag==nil ? originalType:9
+        let data=tag ?? originalData
         let iv=try AES.GCM.Nonce(data:raw(UInt32(1).bigEndian)+raw(tx.bigEndian))
         tx+=1
         let box=try AES.GCM.seal(Data([type])+data,using:key,nonce:iv)

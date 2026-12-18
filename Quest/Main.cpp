@@ -14,7 +14,7 @@
 #define XR(x) do { XrResult result_=(x);if(XR_FAILED(result_)){LOG("%s failed %d @%d",#x,result_,__LINE__);throw 1;} }while(0)
 #include "Room.h"
 #include "Refresh.h"
-#include "Screen.h"
+#include "Panels.h"
 #include "RoomMotion.h"
 #include "Hands.h"
 #include "Spatial.h"
@@ -42,7 +42,7 @@ struct App{
     XrTime roomFadeStart=0;
     Painter painter;
     Reality reality;
-    jmethodID ambience,feedback,adjust;
+    jmethodID imageStyle,ambience,feedback,adjust;
     bool real=false;
     Eye latched[2]; float matrix[16]={};
     jmethodID tick,ui,clean,menuOpacity,posture;
@@ -50,8 +50,7 @@ struct App{
     jfloatArray desktopValues;
     bool desktopOpen=false,showingStats=false;
     Refresh displayRate;
-    int center=-1,owner=-1;
-    Pose anchor=zeroPose;
+    int owner=-1;
     jbyteArray packet;jfloatArray transform;
     XrPath path(const char *s){XrPath p;XR(xrStringToPath(instance,s,&p));return p;}
     void inputs(){
@@ -95,12 +94,28 @@ struct App{
         attach.countActionSets=1;attach.actionSets=&actions;
         XR(xrAttachSessionActionSets(session,&attach));
     }
+    bool batterySupported=false;
+    XrTime sampleBattery=0;
+    jmethodID batteryChanged;
     void readHands(Tracking& t,Spatial& m,XrTime time){
         menuDown=false;
         if(!focus)return;
         XrActiveActionSet active{actions,XR_NULL_PATH};
         XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
         XR(xrSyncActions(session,&sync));
+        if(batterySupported&&time>=sampleBattery){
+            sampleBattery=time+15000000000LL;
+            int battery[2]={-1,-1};
+            for(int i=0;i<2;++i){
+                XrBatteryStateDisplayEXT state{XR_TYPE_BATTERY_STATE_DISPLAY_EXT};
+                XrInteractionProfileState p{XR_TYPE_INTERACTION_PROFILE_STATE,&state};
+                if(XR_SUCCEEDED(xrGetCurrentInteractionProfile(session,hands[i],&p))&&
+                   (state.stateFlags&XR_BATTERY_STATE_DISPLAY_STATE_VALID_BIT_EXT)&&
+                   !(state.stateFlags&XR_BATTERY_STATE_DISPLAY_STATE_NO_BATTERY_BIT_EXT)&&
+                   state.batteryLevel>=0&&state.batteryLevel<=1)battery[i]=int(state.batteryLevel*100+.5f);
+            }
+            env->CallVoidMethod(activity,batteryChanged,battery[0],battery[1]);
+        }
         for(int i=0;i<2;i++){
             auto &h=t.hand[i];
             XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.subactionPath=hands[i];
@@ -125,6 +140,16 @@ struct App{
         platform.applicationVM=vm;platform.applicationActivity=activity;
         std::vector<const char*> extensions={XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
         optical.extensions(extensions);spatial.extensions(extensions);displayRate.extensions(extensions);reality.extensions(extensions);
+        uint32_t extCount=0;
+        if(XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr,0,&extCount,nullptr))){
+            std::vector<XrExtensionProperties> exts(extCount,{XR_TYPE_EXTENSION_PROPERTIES});
+            if(XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr,extCount,&extCount,exts.data())))
+                for(auto& e:exts)if(!strcmp(e.extensionName,XR_EXT_INTERACTION_PROFILE_BATTERY_STATE_DISPLAY_EXTENSION_NAME)){
+                    extensions.push_back(XR_EXT_INTERACTION_PROFILE_BATTERY_STATE_DISPLAY_EXTENSION_NAME);
+                    batterySupported=true;
+                }
+        }
+        LOG("Controller battery reporting available=%d",batterySupported);
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&platform;ci.enabledExtensionCount=uint32_t(extensions.size());ci.enabledExtensionNames=extensions.data();
         auto title=(jstring)env->CallObjectMethod(activity,env->GetMethodID(env->GetObjectClass(activity),"applicationTitle","()Ljava/lang/String;"));
         const char* name=env->GetStringUTFChars(title,nullptr);
@@ -134,7 +159,7 @@ struct App{
         auto created=xrCreateInstance(&ci,&instance);
         if(XR_FAILED(created)&&extensions.size()>2){
             LOG("Optional hand extensions rejected %d, retry Touch",created);
-            reality.available=displayRate.enabled=optical.available=spatial.extFloor=false;ci.enabledExtensionCount=2;
+            batterySupported=reality.available=displayRate.enabled=optical.available=spatial.extFloor=false;ci.enabledExtensionCount=2;
             XR(xrCreateInstance(&ci,&instance));
         }else XR(created);
         XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO};sg.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
@@ -178,25 +203,27 @@ struct App{
         }
         painter.init(width,height);
         auto cls=env->GetObjectClass(activity);
-        env->CallVoidMethod(activity,env->GetMethodID(cls,"init","(II)V"),(jint)painter.movie,(jint)painter.desktop);
-        desktopValues=env->NewFloatArray(25);
+        env->CallVoidMethod(activity,env->GetMethodID(cls,"init","(IIII)V"),(jint)painter.movie,(jint)painter.desktop,(jint)painter.panels[1],(jint)painter.panels[2]);
+        desktopValues=env->NewFloatArray(90);
         desktopFrame=env->GetMethodID(cls,"desktopFrame","([FZ)I");
-        desktopPanel=env->GetMethodID(cls,"desktopPanel","(FFIFIIZZ)Landroid/graphics/Bitmap;");
+        desktopPanel=env->GetMethodID(cls,"desktopPanel","(IFFIFIIZ)Landroid/graphics/Bitmap;");
         showMonitor=env->GetMethodID(cls,"showMonitor","()Z");
         performance=env->GetMethodID(cls,"performance","(Z)Landroid/graphics/Bitmap;");
         refresh=env->GetMethodID(cls,"refresh","(I)I");
         displayRate.init(instance,session);
         reality.init(instance,system);
         painter.environment.init(env,activity,cls);
+        batteryChanged=env->GetMethodID(cls,"batteryChanged","(II)V");
+        imageStyle=env->GetMethodID(cls,"imageStyle","()I");
         ambience=env->GetMethodID(cls,"ambience","(Z)I");
         feedback=env->GetMethodID(cls,"feedback","()I");
-        adjust=env->GetMethodID(cls,"adjustScreen","(FFFF)V");
+        adjust=env->GetMethodID(cls,"adjustScreen","(IFFFF)V");
         clean=env->GetMethodID(cls,"clean","()V");
         ui=env->GetMethodID(cls,"panel","(IIZZZ)Landroid/graphics/Bitmap;");
         tick=env->GetMethodID(cls,"tick","([BZZ[F)[B");
         menuOpacity=env->GetMethodID(cls,"menuOpacity","()F");
         posture=env->GetMethodID(cls,"posture","()I");
-        packet=env->NewByteArray(1+sizeof(Tracking14));transform=env->NewFloatArray(16);
+        packet=env->NewByteArray(1+sizeof(Tracking19));transform=env->NewFloatArray(16);
         LOG("Room ready %dx%d format=%lld",width,height,(long long)format);
     }
     void events(){
@@ -219,43 +246,53 @@ struct App{
             if(s==XR_SESSION_STATE_EXITING||s==XR_SESSION_STATE_LOSS_PENDING)ended=true;
         }
     }
-    Manipulation drag;
+    PanelGrip homeGrip,windowGrips[3];
     RoomMotion walk;
     RoomStick rightStick;
-    Q panelYaw{0,0,0,1},desktopYaw{0,0,0,1},grabAxes{0,0,0,1};
+    Q panelYaw{0,0,0,1};
     int menuRoll=0;
-    bool travel=false;
-    Orbit orbit;
+    bool travel=false,continuousArmed=false;
     float interval=0;
-    bool waitGrip[2]{},settingsVisible=false;
-    Pose drawer=zeroPose;
+    bool waitGrip[2]{};
     Contact touches[2];
     float panelWidth=1.94f;
-    int side=-1,toolbarOwner=-1;
-    bool manipulate(Tracking& tr,Pose& plane,Screen s,float& width,bool desktop){
-        int mask=0,edge=0;
+    int side=-1;
+    bool manipulate(Tracking& tr,Pose& plane,Screen s,float& width,bool desktop,
+                    PanelGrip& state,Q& yaw,int allowed=3,bool independent=false){
+        auto& drag=state.drag;auto& orbit=state.orbit;
+        auto& grabAxes=state.axes;auto& dragPinch=state.pinch;
+        if(state.corner.hand>=0){
+            int i=state.corner.hand;
+            auto& hand=tr.hand[i];
+            if((allowed&(1<<i))&&(hand.buttons&8)&&hand.trigger>.55f){
+                state.corner.update(hand.aim,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
+                return true;
+            }
+            state.corner.hand=-1;
+        }
+        int mask=0;
         V points[2]{};
         for(int i=0;i<2;++i){
-            Hand& hand=tr.hand[i];if(!(hand.buttons&8))continue;
+            Hand& hand=tr.hand[i];if(!(allowed&(1<<i))||!(hand.buttons&8))continue;
             Pose r=mul(inv(plane),hand.aim);V dir=rot(r.orientation,{0,0,-1});
             float u,v,t;
-            bool hit=s.intersect(r.position,dir,u,v,t,.045f);
+            bool hit=s.intersect(r.position,dir,u,v,t,.12f);
             bool bar=hit&&s.onMoveBar(u,v,desktop);
-            bool body=hit&&v>=0&&v<=1;
+            bool body=hit&&u>=0&&u<=1&&v>=0&&v<=1;
             if(hand.squeeze<.32f)waitGrip[i]=false;
             bool grip=!waitGrip[i]&&!optical.shown[i]&&hand.squeeze>((drag.mask&(1<<i))?.32f:.56f);
             bool selecting=hand.trigger>.55f;
             bool was=drag.mask&(1<<i);
-            // The desktop menu bar, window corners and scrollbars keep their normal clicks.
-            bool rim=body&&(u<.025f||u>.975f)&&v>.22f&&v<.78f;
-            bool handle=bar||(rim&&(!desktop||u<0||u>1));
+            if(!drag.mask&&!mask&&hit&&topRight(s,u,v)&&selecting&&!prevClick[i]){
+                state.corner.begin(i,hand.aim,plane,s);
+                if(state.corner.hand>=0)return true;
+            }
             bool latch=was&&(dragPinch[i]?selecting:grip);
             if(!latch){
-                if(!((grip&&(body||bar))||(handle&&selecting&&!prevClick[i])))continue;
+                if(!((grip&&(body||bar))||(bar&&selecting&&!prevClick[i])))continue;
                 dragPinch[i]=!grip;
             }
             mask|=1<<i;
-            if(rim&&dragPinch[i])edge=u>.5f?1:-1;
         }
         if(!mask){drag.reset();return false;}
         bool begin=drag.mask!=mask;
@@ -282,11 +319,10 @@ struct App{
             points[i]=rot(fromWorld,hit);
         }
         V pos=rot(fromWorld,plane.position);
-        drag.move(mask,points,edge,pos,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
-        if(drag.edge)return true;
+        drag.move(mask,points,pos,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
         if(begin)orbit.arm=reach;
-        float axis=rightStick.distanceAxis();
-        if(!travel&&fabsf(tr.hand[0].y)>fabsf(axis))axis=tr.hand[0].y;
+        float axis=independent&&!(mask&2)?0:rightStick.distanceAxis();
+        if(!independent&&!travel&&fabsf(tr.hand[0].y)>fabsf(axis))axis=tr.hand[0].y;
         float lower=desktop?.48f:.44f;
         float distance=orbit.update(reach,axis,interval,lower,desktop?3.8f:4.5f);
         if(mask==3){
@@ -294,7 +330,6 @@ struct App{
             V mid=rot(grabAxes,(points[0]+points[1])*.5f)-head;
             direction=gestures::normalized(mid);
         }
-        Q& yaw=desktop?desktopYaw:panelYaw;
         int roll=!desktop&&overlay?menuRoll:0;
         V axisPoint=(drag.reference-drag.pivot)*(width/drag.width);
         V local=rot(correctedYaw(zeroPose.orientation,roll),axisPoint);
@@ -304,13 +339,16 @@ struct App{
         plane.position=center;
         return true;
     }
-    bool dragPinch[2]{};
-    void resizeHandles(Mesh& hud,Pose plane,Screen s,float u,float v){
-        auto at=[&](float x,float y){return plane.position+rot(plane.orientation,s.at(x,y)+V{0,0,.004f});};
+    void resizeHandle(Mesh& hud,Pose plane,Screen s,bool hot){
+        // Keep both strokes outside the content at every aspect ratio.
+        auto at=[&](float x,float y){return plane.position+rot(plane.orientation,s.at(1+x/s.w,-y/s.h)+V{0,0,.004f});};
+        float a=std::clamp(s.w*.016f,.020f,.043f);
+        float b=hot?.25f*a:.17f*a;
+        V tint=hot?V{.53f,1,.86f}:V{.51f,.63f,.73f};
         auto bar=[&](float x,float y,float w,float h){
-            hud.quad(at(x,y),at(x+w,y),at(x+w,y+h),at(x,y+h),{.56f,.92f,.85f});
+            hud.quad(at(x,y),at(x+w,y),at(x+w,y-h),at(x,y-h),tint);
         };
-        if(v>.22f&&v<.78f&&(u<.075f||u>.925f))bar(u<.5f?-.015f:1.01f,.4f,.005f,.2f);
+        bar(-a,a,2*a,b);bar(a-b,a-b,b,2*a-b);
     }
     bool fingertip(int i,Pose plane,Screen s,float& u,float& v,bool& pressed,bool& down){
         auto& joint=optical.joints[i][XR_HAND_JOINT_INDEX_TIP_EXT];
@@ -344,7 +382,7 @@ struct App{
     void controls(Tracking& tr,XrTime now,Mesh& hud,bool back){
         Pose head=tr.eye[0].pose;head.position=(head.position+tr.eye[1].pose.position)*.5;
         if(first||(held && now-held>700000000)){
-            drag.reset();touches[0].clear();touches[1].clear();
+            homeGrip.reset();touches[0].clear();touches[1].clear();
             panelWidth=overlay?1.54f:1.94f;
             first=false;panel=roomAnchor(tr.eye);panelYaw=panel.orientation;
             for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
@@ -353,13 +391,13 @@ struct App{
         }
         auto point=[&](V a){return panel.position+rot(panel.orientation,a);};
         panel.orientation=correctedYaw(panelYaw,overlay?menuRoll:0);
-        bool moving=manipulate(tr,panel,{panelWidth,panelWidth*.625f,0},panelWidth,false);
+        bool moving=manipulate(tr,panel,{panelWidth,panelWidth*.625f,0},panelWidth,false,homeGrip,panelYaw);
         walk.pin(panel,panelYaw,moving);
         float w=panelWidth*.5f,h=w*.625f;
         Vertex a={point({-w,h,0}),{0,0,-1}},b={point({w,h,0}),{1,0,-1}},c={point({w,-h,0}),{1,1,-1}},d={point({-w,-h,0}),{0,1,-1}};
         hud.data.insert(hud.data.end(),{a,b,c,a,c,d});
         Screen face{2*w,2*h,0};
-        bool overBar=false,click=false;int x=-1,y=-1;
+        bool overBar=false,overCorner=false,click=false;int x=-1,y=-1;
         for(int i=0;i<2;i++){
             optical.draw(hud,i,head.position);
             Hand hand=tr.hand[i];bool down=hand.trigger>.55||(hand.buttons&1);
@@ -373,7 +411,7 @@ struct App{
             V p=near?V{(u-.5f)*2*w,(.5f-v)*2*h,0}:r.position+dir*t;p.z=.012;
             u=.5f+p.x/face.w;v=.5f-p.y/face.h;
             overBar|=face.onMoveBar(u,v,false);
-            resizeHandles(hud,panel,face,u,v);
+            overCorner|=topRight(face,u,v);
             V color=down?V{1,.74,.28}:V{.51,1,.85};
             V dx={.002f,0,0};
             if(!near)hud.quad(hand.aim.position-dx,hand.aim.position+dx,point(p)+dx,point(p)-dx,color*.8f);
@@ -387,56 +425,49 @@ struct App{
             }
             if(!moving&&!click&&fabsf(p.x)<=w&&fabsf(p.y)<=h&&(x<0||tapped||near)){click=tapped;if(tapped)side=i;x=int(720*(p.x/w+1));y=int(450*(1-p.y/h));}
         }
-        hud.moveBar(panel,face,overBar,moving&&!drag.edge);
+        resizeHandle(hud,panel,face,overCorner||homeGrip.corner.hand>=0);
+        hud.moveBar(panel,face,overBar,moving&&homeGrip.corner.hand<0);
         auto bitmap=env->CallObjectMethod(activity,ui,x,y,click,back,optical.shown[0]||optical.shown[1]);
         if(click)LOG("%s select via %s",overlay?"Game menu":"Room",optical.shown[0]||optical.shown[1]?"hands":"Touch");
         if(bitmap){painter.upload(env,bitmap);env->DeleteLocalRef(bitmap);}
     }
 
-    void desk(Tracking& tr,Mesh& hud,const float* info){
-        Pose head=tr.eye[0].pose;head.position=(head.position+tr.eye[1].pose.position)*.5f;
-        if(first||center!=int(info[23])){
-            drag.reset();touches[0].clear();touches[1].clear();toolbarOwner=-1;
-            first=false;center=int(info[23]);
-            anchor=roomAnchor(tr.eye);desktopYaw=anchor.orientation;
-            settingsVisible=false;
-            for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
-            owner=-1;
-            for(int i=0;i<2;++i)prevClick[i]=tr.hand[i].trigger>.55f||(tr.hand[i].buttons&1);
+    Pose screenAnchors[3]{};
+    Q screenYaws[3]{};
+    int centers[3]={-1,-1,-1};
+    int pointerSlot=-1,contactSlot[2]{-1,-1};
+    bool wasPinned=false;
+    void desk(Tracking& tr,Mesh& hud,const float* all,bool pinned,int pinSlot){
+        V head=(tr.eye[0].pose.position+tr.eye[1].pose.position)*.5f;
+        if(first||pinned!=wasPinned){
+            first=false;wasPinned=pinned;owner=pointerSlot=-1;
+            for(auto& g:windowGrips)g.reset();
+            for(int i=0;i<2;++i){
+                touches[i].clear();contactSlot[i]=-1;
+                waitGrip[i]=tr.hand[i].squeeze>.32f;
+                prevClick[i]=tr.hand[i].trigger>.55f||(tr.hand[i].buttons&1);
+            }
         }
-        Screen s={info[16],info[17],info[21]};
-        const bool editing=int(info[22])==512;
-        if(editing!=settingsVisible){
-            settingsVisible=editing;
-            if(editing)drawer=settingsAnchor(roomAnchor(tr.eye));
-            drag.reset();touches[0].clear();touches[1].clear();
-            owner=toolbarOwner=-1;
-            for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
+        PanelGeometry panels[3]{};
+        for(int k=0;k<3;++k){
+            const auto v=all+30*k;
+            if(v[16]<=0){
+                windowGrips[k].reset();
+                if(pointerSlot==k)owner=pointerSlot=-1;
+                continue;
+            }
+            auto& anchor=screenAnchors[k];auto& yaw=screenYaws[k];
+            if(centers[k]!=int(v[23])){
+                centers[k]=int(v[23]);windowGrips[k].reset();
+                anchor=roomAnchor(tr.eye);
+                if(k)anchor=mul(anchor,Pose{RoomMotion::yaw(k==1?2:-2),{}});
+                yaw=anchor.orientation;
+            }else walk.pin(anchor,yaw,windowGrips[k].mask()!=0);
+            Pose plane{yaw,anchor.position+rot(anchor.orientation,{v[20],v[19]+.085f,-v[18]})};
+            panels[k]={plane,{v[16],v[17],v[21]},v[22],v};
+            painter.alphas[k]=v[24];painter.aspect[k]=v[29];
+            for(int i=0;i<4;i++)painter.rounded[k][i]=v[25+i];
         }
-        // Opening the larger keyboard still makes room for the keys.
-        // Adjusting the desktop never pushes the tools out from under a ray.
-        float shift=info[22]>600?.43f:.085f;
-        V pos={info[20],info[19]+shift,-info[18]};
-        auto place=[&](){return Pose{desktopYaw,anchor.position+rot(anchor.orientation,pos)};};
-        Pose plane=place();
-        float width=s.w;
-        bool moving=!editing&&toolbarOwner<0&&manipulate(tr,plane,s,width,true);
-        walk.pin(anchor,desktopYaw,moving);
-        if(!moving)plane=place();
-        if(moving){
-            // Rebase the sliders on the new heading. Clamping in the old
-            // heading would keep the screen on the original front wall.
-            if(!drag.edge)anchor={desktopYaw,head.position};
-            pos=mul(inv(anchor),plane).position;
-            owner=toolbarOwner=-1;
-            pos.x=std::clamp(pos.x,-1.3f,1.3f);
-            pos.y=std::clamp(pos.y,shift-.95f,shift+1.2f);
-            pos.z=std::clamp(pos.z,-3.8f,-.48f);
-            env->CallVoidMethod(activity,adjust,width,-pos.z,pos.x,pos.y-shift);
-            // Render against the pose just sampled, without a JNI round trip next frame.
-            s.h*=width/s.w;s.w=width;plane=place();
-        }
-        painter.toolbarAlpha=info[24];
         auto strip=[&](Pose pose,Screen surface,float start,float end,float crop,float tag){
             auto vertex=[&](float u,float v){
                 auto p=pose.position+rot(pose.orientation,surface.at(u,v?end:start));
@@ -449,58 +480,116 @@ struct App{
                 hud.data.insert(hud.data.end(),{l,r,y,l,y,x});
             }
         };
-        strip(plane,s,0,1,1,editing?-3:-2);
-        // Use the very same surface for drawing, touch and ray hit testing.
-        if(editing){s={1.38f,1.38f*info[22]/1440.f,0};plane=drawer;}
-        float start=editing?0:s.toolbarV(),end=editing?1:start+info[22]*s.w/(1440.f*s.h);
-        strip(plane,s,start,end,info[22]/900,-1);
-        auto point=[&](V a){return plane.position+rot(plane.orientation,a);};
-        int px=-1,py=-1,button=0;float x=-1,y=-1,wheel=0;
-        bool overBar=false,tap=false,toolbarDown=false;
+        if(pinned){
+            auto s=panels[pinSlot].surface;
+            if(s.w>0)strip(mul(roomAnchor(tr.eye),Pose{RoomMotion::yaw(-.6f),{.56f,.29f,-1.47f}}),
+                           Screen{.54f,.54f*s.h/s.w,0},0,1,1,-2-pinSlot);
+            return;
+        }
+        // Capture belongs to a hand, not to the whole workspace. Crossing
+        // a nearer panel during a drag must never transfer that drag.
+        PanelHit hits[2]{};
+        int allowed[3]{},picked[2]{-1,-1};
+        bool down[2]{},tap[2]{};
         for(int i=0;i<2;++i){
-            optical.draw(hud,i,head.position);
             auto& hand=tr.hand[i];
-            bool down=hand.trigger>.55f||(hand.buttons&1);
-            bool tapped=down&&!prevClick[i];prevClick[i]=down;
-            if(!(hand.buttons&8)){
-                if(owner==i)owner=-1;
-                if(toolbarOwner==i)toolbarOwner=-1;
-                touches[i].clear();continue;
+            optical.draw(hud,i,head);
+            if(hand.squeeze<.32f)waitGrip[i]=false;
+            if(!focus||!(hand.buttons&8)){
+                if(owner==i)owner=pointerSlot=-1;
+                touches[i].clear();contactSlot[i]=-1;continue;
             }
-            Pose r=mul(inv(plane),hand.aim);V dir=rot(r.orientation,{0,0,-1});
-            float u,v,t;
-            bool near=fingertip(i,plane,s,u,v,tapped,down);
-            if(toolbarOwner==i&&!down)toolbarOwner=-1;
-            if(owner==i&&!down)owner=-1;
-            bool captured=editing&&toolbarOwner==i&&down;
-            if(captured)toolbarDown=true;
-            if(!near&&!s.intersect(r.position,dir,u,v,t,captured?1.f:.045f))continue;
-            if(captured){
-                u=std::clamp(u,0.f,1.f);v=std::clamp(v,0.f,1.f);
+            int lock=owner==i?pointerSlot:-1;
+            for(int k=0;k<3;k++)if(windowGrips[k].mask()&(1<<i))lock=k;
+            auto& tip=optical.joints[i][XR_HAND_JOINT_INDEX_TIP_EXT];
+            auto pt=optical.shown[i]&&gestures::valid(tip)?&tip.pose.position:nullptr;
+            for(int k=0;k<3;k++)if(lock<0||lock==k)panels[k].consider(k,hand.aim,pt,hits[i]);
+            auto& h=hits[i];
+            down[i]=hand.trigger>.55f||(hand.buttons&1);
+            tap[i]=down[i]&&!prevClick[i];
+            if(!h.near||contactSlot[i]!=h.slot)touches[i].clear();
+            contactSlot[i]=h.near?h.slot:-1;
+            if(h.near&&hand.trigger<=.55f){
+                tap[i]=touches[i].step(h.depth);
+                down[i]=touches[i].pressed;
             }
-            if(v<-.075f||v>end)continue;
-            if(!editing){
-                overBar|=s.onMoveBar(u,v,true);
-                resizeHandles(hud,plane,s,u,v);
+            if(owner==i&&(!down[i]||h.slot<0||!panels[h.slot].inside(h.u,h.v)))owner=pointerSlot=-1;
+            picked[i]=lock>=0?lock:h.slot;
+            if(picked[i]>=0&&owner!=i)allowed[picked[i]]|=1<<i;
+        }
+        bool independent=picked[0]>=0&&picked[1]>=0&&picked[0]!=picked[1]&&
+            (tr.hand[1].squeeze>.32f||down[1]||windowGrips[picked[1]].mask());
+        bool moving[3]{};
+        for(int k=0;k<3;k++){
+            auto& p=panels[k];if(!p.info)continue;
+            auto& s=p.surface;auto& plane=p.pose;
+            auto& yaw=screenYaws[k];auto& anchor=screenAnchors[k];auto& grip=windowGrips[k];
+            float width=s.w;
+            moving[k]=manipulate(tr,plane,s,width,true,grip,yaw,allowed[k],independent);
+            if(moving[k]&&grip.corner.hand>=0){
+                // Only width changes. Avoid round-tripping the anchor through
+                // tracking-space transforms or clamping a new translation.
+                env->CallVoidMethod(activity,adjust,(jint)k,width,p.info[18],p.info[20],p.info[19]);
+                s.h*=width/s.w;s.w=width;
+            }else if(moving[k]){
+                anchor={yaw,head};
+                V pos=mul(inv(anchor),plane).position;
+                pos.x=std::clamp(pos.x,-1.3f,1.3f);
+                pos.y=std::clamp(pos.y,.085f-.95f,.085f+1.2f);
+                pos.z=std::clamp(pos.z,-3.8f,-.48f);
+                env->CallVoidMethod(activity,adjust,(jint)k,width,-pos.z,pos.x,pos.y-.085f);
+                s.h*=width/s.w;s.w=width;
+                plane.position=anchor.position+rot(anchor.orientation,pos);
             }
-            V p=s.at(u,v)+V{0,0,.008f};
-            V tint=down?V{1,.74,.28}:V{.51,1,.85};
+            strip(plane,s,0,1,1,-2-k);
+            strip(plane,s,p.start(),p.end(),p.tools/900.f,-6-k);
+            bool bar=false,corner=false;
+            for(auto& h:hits)if(h.slot==k){
+                bar|=s.onMoveBar(h.u,h.v,true);corner|=topRight(s,h.u,h.v);
+            }
+            hud.moveBar(plane,s,bar,moving[k]&&grip.corner.hand<0);
+            resizeHandle(hud,plane,s,corner||grip.corner.hand>=0);
+        }
+        // macOS has one cursor. A press takes precedence over hover, and
+        // an active mouse drag stays with its original hand and stream.
+        int pointer=-1,rank=0;
+        int tools[3]{-1,-1,-1};
+        for(int i=0;i<2;++i){
+            auto& h=hits[i];int k=h.slot;prevClick[i]=down[i];
+            if(k<0)continue;
+            auto& p=panels[k];auto& hand=tr.hand[i];
+            auto point=[&](V a){return p.pose.position+rot(p.pose.orientation,a);};
+            V v=p.surface.at(h.u,h.v)+V{0,0,.008f};
+            V tint=down[i]?V{1,.74,.28}:V{.51,1,.85};
             V dx={.0012f,0,0};
-            if(!near)hud.quad(hand.aim.position-dx,hand.aim.position+dx,point(p)+dx,point(p)-dx,tint*.65f);
-            auto circle=[&](int k,float radius){return point(p+V{cosf(k*.314159f)*radius,sinf(k*.314159f)*radius,0});};
-            for(int k=0;k<20;k++)hud.quad(circle(k,.010),circle(k+1,.010),circle(k+1,.006),circle(k,.006),tint);
-            if(u<0||u>1||v<0||moving||(owner>=0&&owner!=i)||(toolbarOwner>=0&&toolbarOwner!=i))continue;
-            if(v>=start&&owner<0){
-                if(tapped){side=i;toolbarOwner=i;tap=true;}
-                if(px<0||toolbarOwner==i||near){px=int(1440*u);py=int(info[22]*(v-start)/(end-start));toolbarDown=down;}
-            }else if(!editing&&v<=1&&!tap&&toolbarOwner<0){
-                if(tapped)owner=i;
-                x=u;y=v;button=owner==i?1:0;wheel=i?rightStick.wheel():(travel?0:hand.y);
+            if(!h.near)hud.quad(hand.aim.position-dx,hand.aim.position+dx,point(v)+dx,point(v)-dx,tint*.65f);
+            auto ring=[&](int j,float r){return point(v+V{cosf(j*.314159f)*r,sinf(j*.314159f)*r,0});};
+            for(int j=0;j<20;j++)hud.quad(ring(j,.010),ring(j+1,.010),ring(j+1,.006),ring(j,.006),tint);
+            if(moving[k])continue;
+            if(h.v>=p.start()&&h.v<=p.end()&&h.u>=0&&h.u<=1){
+                if(tools[k]<0||tap[i])tools[k]=i;
+            }else if(p.inside(h.u,h.v)&&(owner<0||owner==i)){
+                int priority=owner==i?6:tap[i]?5:h.near?4:i==1?3:2;
+                if(priority>rank){rank=priority;pointer=i;}
             }
         }
-        if(!editing)hud.moveBar(plane,s,overBar,moving&&!drag.edge);
-        auto bmp=env->CallObjectMethod(activity,desktopPanel,x,y,button,wheel,px,py,(jboolean)tap,(jboolean)toolbarDown);
-        if(bmp){painter.upload(env,bmp);env->DeleteLocalRef(bmp);}
+        if(pointer>=0&&tap[pointer]){owner=pointer;pointerSlot=hits[pointer].slot;}
+        for(int k=0;k<3;k++){
+            auto& p=panels[k];if(!p.info)continue;
+            int px=-1,py=-1,button=0;float x=-1,y=-1,wheel=0;
+            bool click=false;
+            if(tools[k]>=0){
+                int i=tools[k];auto& h=hits[i];
+                px=int(1440*h.u);py=int(p.tools*(h.v-p.start())/(p.end()-p.start()));
+                click=tap[i];if(click)side=i;
+            }
+            if(pointer>=0&&hits[pointer].slot==k){
+                x=hits[pointer].u;y=hits[pointer].v;button=owner==pointer?1:0;
+                wheel=pointer?rightStick.wheel():(travel?0:tr.hand[0].y);
+            }
+            auto bmp=env->CallObjectMethod(activity,desktopPanel,(jint)k,x,y,button,wheel,px,py,(jboolean)click);
+            if(bmp){painter.upload(env,bmp,k);env->DeleteLocalRef(bmp);}
+        }
     }
     void displayStats(Mesh& hud){
         auto bmp=env->CallObjectMethod(activity,performance,(jboolean)!showingStats);
@@ -524,7 +613,7 @@ struct App{
         int desired=env->CallIntMethod(activity,refresh,displayRate.actual);
         displayRate.tick(session,desired,end.displayTime,fs.predictedDisplayPeriod,focus);
         if(fs.shouldRender && count==2 && (state.viewStateFlags&3)==3){
-            Tracking14 sample{};auto& t=sample.input;for(int i=0;i<2;i++)t.eye[i]={views[i].pose,views[i].fov};
+            Tracking19 full{};auto& sample=full.prefix;auto& t=sample.input;for(int i=0;i<2;i++)t.eye[i]={views[i].pose,views[i].fov};
             spatial.before(end.displayTime);readHands(t,sample.space,end.displayTime);
             bool wasInGame=streaming||overlay;
             optical.update(t,local,end.displayTime,focus,wasInGame);
@@ -535,7 +624,13 @@ struct App{
             if(!b||wasInGame)held=0;
             if(optical.center)first=true;
             spatial.gather(session,local,end.displayTime,sample,optical.shown,env->CallIntMethod(activity,posture));
-            env->SetByteArrayRegion(packet,1,sizeof sample,(jbyte*)&sample);
+            for(int i=0;i<2;++i)if(optical.shown[i]&&focus){
+                for(int j=0;j<26;++j){
+                    auto &s=optical.joints[i][j];
+                    full.fingers.hands[i][j]={s.pose,s.radius,uint32_t(s.locationFlags&15)};
+                }
+            }
+            env->SetByteArrayRegion(packet,1,sizeof full,(jbyte*)&full);
             auto meta=(jbyteArray)env->CallObjectMethod(activity,tick,packet,(jboolean)toggle,(jboolean)back,transform);
             bool playing=meta!=nullptr;
             float fade=env->CallFloatMethod(activity,menuOpacity);
@@ -569,7 +664,8 @@ struct App{
                 }
                 env->DeleteLocalRef(meta);
             }
-            bool workspace=env->CallIntMethod(activity,desktopFrame,desktopValues,(jboolean)focus);
+            int presentation=env->CallIntMethod(activity,desktopFrame,desktopValues,(jboolean)focus);
+            bool workspace=presentation!=0;
             if(desktopOpen!=workspace){first=true;desktopOpen=workspace;}
             int prefs=env->CallIntMethod(activity,ambience,(jboolean)reality.available);
             int room=prefs&3;
@@ -577,9 +673,19 @@ struct App{
             bool interior=!playing&&room<2;
             travel=interior&&(prefs&4)&&focus&&!overlay;
             interval=walk.last&&end.displayTime>walk.last?float(end.displayTime-walk.last)*1e-9f:0;
-            bool canMove=travel&&(!workspace||(owner<0&&toolbarOwner<0&&!settingsVisible));
+            bool canMove=travel&&(!workspace||owner<0);
             auto& right=t.hand[1];
-            int turn=rightStick.read(right.x,right.y,canMove&&!optical.shown[1]);
+            walk.walkSpeed=1.0f+.7f*((prefs>>16)&3);
+            int kind=(prefs>>18)&3;
+            bool turning=canMove&&!optical.shown[1];
+            float turn=rightStick.read(right.x,right.y,turning)*(.5f+.5f*kind);
+            if(kind==3){
+                if(!turning||rightStick.axis==RoomStick::Vertical)continuousArmed=false;
+                else if(hypotf(right.x,right.y)<.18f)continuousArmed=true;
+                turn=continuousArmed&&fabsf(right.x)>.23f&&fabsf(right.x)>fabsf(right.y)
+                    ?-right.x*std::clamp(interval,0.f,.032f)*2.6f:0;
+            }else continuousArmed=false;
+            painter.style=playing?env->CallIntMethod(activity,imageStyle):0;
             walk.step(roomAnchor(t.eye),t.hand[0].x,t.hand[0].y,end.displayTime,interior,
                       canMove&&!optical.shown[0],turn);
             painter.environment.roomFromTracking=walk.pose();
@@ -589,9 +695,9 @@ struct App{
             painter.panelAlpha=1;painter.toolbarAlpha=1;
             bool stats=env->CallBooleanMethod(activity,showMonitor);
             if(workspace){
-                float values[25];env->GetFloatArrayRegion(desktopValues,0,25,values);
-                memcpy(painter.deskMatrix,values,sizeof painter.deskMatrix);
-                desk(t,hud,values);
+                float values[90];env->GetFloatArrayRegion(desktopValues,0,90,values);
+                for(int j=0;j<3;++j)memcpy(painter.deskMatrix[j],values+30*j,sizeof painter.deskMatrix[j]);
+                desk(t,hud,values,(presentation&8)!=0,(presentation&3)-1);
             }else if(!playing||overlay)controls(t,end.displayTime,hud,!wasInGame&&!overlay&&(back||optical.back));
             else if(stats)displayStats(hud);
             if(workspace||!playing||overlay)respond();

@@ -1,4 +1,6 @@
 #pragma once
+#import <CoreImage/CoreImage.h>
+#import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include "../Shared/Wire.h"
@@ -117,10 +119,16 @@ struct Encoder {
 using namespace metal;
 kernel void packEyes(texture2d<float,access::sample> src [[texture(0)]],
     texture2d<float,access::write> dst [[texture(1)]], constant float4 &rect [[buffer(0)]],
-    constant uint &side [[buffer(1)]],uint2 p [[thread_position_in_grid]]){
+    constant uint &side [[buffer(1)]],constant uint &periphery [[buffer(2)]],uint2 p [[thread_position_in_grid]]){
     constexpr sampler samp(coord::pixel,filter::linear,address::clamp_to_edge);
     if(p.x>=dst.get_width()/2 || p.y>=dst.get_height())return;
-    float4 c=src.sample(samp,rect.xy+(float2(p)+0.5)*rect.zw/float2(dst.get_width()/2,dst.get_height()));
+    float2 extent=float2(dst.get_width()/2,dst.get_height());
+    float2 texel=float2(p)+.5;
+    if(periphery){
+        float r=length(texel/extent-.5);
+        texel=mix(texel,floor(texel*.5)*2.+1.,smoothstep(.26,.55,r));
+    }
+    float4 c=src.sample(samp,rect.xy+texel*rect.zw/extent);
     dst.write(float4(c.rgb,1),p+uint2(side*(dst.get_width()/2),0));
 })" options:NULL error:&err];
         if(!lib){NSLog(@"%@",err);return false;}
@@ -181,6 +189,8 @@ kernel void packEyes(texture2d<float,access::sample> src [[texture(0)]],
         }else{
         id<MTLComputeCommandEncoder> ce=[cb computeCommandEncoder];
         [ce setComputePipelineState:pack];
+        uint32_t fovea=foveaEnabled;
+        [ce setBytes:&fovea length:4 atIndex:2];
         [ce setTexture:CVMetalTextureGetTexture(out) atIndex:1];
         for(unsigned i=0;i<2;i++){
             auto r=rect[i];float rr[]={float(r.offset.x),float(r.offset.y),float(r.extent.width),float(r.extent.height)};
@@ -192,6 +202,20 @@ kernel void packEyes(texture2d<float,access::sample> src [[texture(0)]],
         [cb commit];[cb waitUntilCompleted];
         CFRelease(out);
         if(cb.status!=MTLCommandBufferStatusCompleted){CFRelease(pb);return false;}
+        if(screenshotRequested.exchange(false)&&getenv("LUMEN_SHOTS")){
+            // Copy one eye before an IOSurface is reused by the native encoder.
+            CIImage *image=[CIImage imageWithCVPixelBuffer:pb];
+            CGImageRef copy=[[CIContext context] createCGImage:image fromRect:CGRectMake(0,0,W,H)];
+            if(copy)dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+                @autoreleasepool {
+                    NSURL *folder=[NSURL fileURLWithPath:[NSString stringWithUTF8String:getenv("LUMEN_SHOTS")] isDirectory:YES];
+                    NSURL *url=[folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
+                    CGImageDestinationRef file=CGImageDestinationCreateWithURL((__bridge CFURLRef)url,CFSTR("public.png"),1,NULL);
+                    if(file){CGImageDestinationAddImage(file,copy,NULL);CGImageDestinationFinalize(file);CFRelease(file);}
+                    CGImageRelease(copy);
+                }
+            });
+        }
 #ifdef __x86_64__
         if(bridge){
             CFRelease(pb);
@@ -214,7 +238,8 @@ kernel void packEyes(texture2d<float,access::sample> src [[texture(0)]],
         }
         auto *meta=new Meta{cap,Timer::now()};
         CMTime duration=CMTimeMake(1,hz);
-        OSStatus e=VTCompressionSessionEncodeFrame(vt,pb,pts,duration,NULL,meta,NULL);
+        NSDictionary* options=forceRecovery.exchange(false)?@{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES}:nil;
+        OSStatus e=VTCompressionSessionEncodeFrame(vt,pb,pts,duration,(__bridge CFDictionaryRef)options,meta,NULL);
         ++frame;pts=CMTimeAdd(pts,duration);
         CFRelease(pb);
         if(e){delete meta;--busy;}

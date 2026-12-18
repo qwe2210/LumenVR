@@ -48,7 +48,7 @@ static EVRInputError SetActionManifestPath(const char* file){
             NSDictionary* bindings=nil;
             for(NSDictionary* b in doc[@"default_bindings"]){
                 auto kind=lower(b[@"controller_type"]);
-                if(kind!="oculus_touch"&&kind!="rift"&&kind!="quest_touch")continue;
+                if(kind!="oculus_touch"&&kind!="rift"&&kind!="quest_touch"&&kind!="oculus_touch_v3"&&kind!="quest_3")continue;
                 NSString* rel=b[@"binding_url"];
                 if(![rel isKindOfClass:NSString.class])continue;
                 bindings=readDictionary([path.stringByDeletingLastPathComponent stringByAppendingPathComponent:rel])[@"bindings"];
@@ -65,7 +65,7 @@ static EVRInputError SetActionManifestPath(const char* file){
                     NSDictionary* channels=source[@"inputs"];
                     for(NSString* slot in channels)add(channels[slot][@"output"],source[@"path"],slot);
                 }
-                for(NSString* kind in @[@"poses",@"haptics"])
+                for(NSString* kind in @[@"poses",@"haptics",@"skeleton"])
                     for(NSDictionary* b in section[kind])add(b[@"output"],b[@"path"],kind);
             }
         }@catch(NSException* ex){return VRInputError_MismatchedActionManifest;}
@@ -185,3 +185,4 @@ static EVRInputError TriggerHapticVibrationAction(VRActionHandle_t idn,float del
     if(!IsInputAvailable()||!mask||!encoder||!feedbackReady)return VRInputError_InvalidDevice;
     return encoder->vibrate({mask,clamp(amp,0.f,1.f),clamp(hz,0.f,320.f),uint32_t(min(2.f,duration)*1e6f)})?VRInputError_None:VRInputError_IPCError;
 }
+#include "Skeleton.h"

@@ -57,8 +57,8 @@ struct Hands {
     void close(){
         for(auto& t:trackers)if(t&&destroy){destroy(t);t=XR_NULL_HANDLE;}
     }
-    // Only the derived pointer, grip and selection value enter the existing
-    // OpenXR action packet. Joint positions stay local to the headset.
+    // Preserve the legacy action prefix. Only an active 1.9 game with
+    // input focus receives the optional optical joint extension.
     bool poll(int i,Tracking& frame,XrSpace space,XrTime time,bool streaming){
         if(!trackers[i])return false;
         XrHandJointsLocateInfoEXT info{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT,nullptr,space,time};

@@ -10,7 +10,7 @@ if [[ -e "$app" ]]; then
 fi
 mkdir -p "$res" "$app/Contents/MacOS" "$out/modules"
 export MACOSX_DEPLOYMENT_TARGET=14.0
-flags=(-arch x86_64 -arch arm64 -std=c++17 -O2 -IVendor -fobjc-arc -framework Foundation -framework Metal -framework CoreVideo -framework CoreMedia -framework VideoToolbox -framework OpenGL -framework IOSurface)
+flags=(-framework CoreGraphics -framework CoreImage -framework ImageIO -arch x86_64 -arch arm64 -std=c++17 -O2 -IVendor -fobjc-arc -framework Foundation -framework Metal -framework CoreVideo -framework CoreMedia -framework VideoToolbox -framework OpenGL -framework IOSurface)
 clang++ "${flags[@]}" -dynamiclib -fvisibility=hidden -Wl,-install_name,@rpath/libLumenXR.dylib Runtime/Runtime.mm -o "$res/libLumenXR.dylib"
 clang++ "${flags[@]}" Runtime/Native.mm -o "$res/LumenEncode"
 codesign --force --sign - "$res/LumenEncode"

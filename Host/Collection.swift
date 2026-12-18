@@ -93,12 +93,12 @@ struct Rail:View {
                 Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:44,height:44)
                 Text("Lumen").font(.system(size:25,weight:.bold))
             }.padding(.bottom,23)
-            ForEach(0..<4,id:\.self){section in
+            ForEach(0..<5,id:\.self){section in
                 let selected = section==model.section
                 Button{withAnimation(.easeOut(duration:0.17)){model.section=section}}label:{
                     HStack(spacing:12){
-                        Image(systemName:["rectangle.on.rectangle","square.grid.2x2","display","slider.horizontal.3"][section]).frame(width:21)
-                        Text([L("串流总览"),L("应用库"),L("Mac 桌面"),L("串流设置")][section])
+                        Image(systemName:["rectangle.on.rectangle","square.grid.2x2","display","slider.horizontal.3","wrench.and.screwdriver"][section]).frame(width:21)
+                        Text([L("串流总览"),L("应用库"),L("Mac 桌面"),L("串流设置"),bi("设备与维护","Devices & tools")][section])
                         Spacer()
                         if section==2 && model.access != .off{Circle().fill(.orange).frame(width:7,height:7)}
                     }.font(.system(size:14,weight:.medium)).padding(.horizontal,13).frame(height:44)
@@ -112,7 +112,8 @@ struct Rail:View {
                 Circle().fill(model.online ? Color.sea:Color.mist).frame(width:8,height:8)
                 Text(model.online ? "Meta Quest 3":L("等待连接")).foregroundStyle(Color.mist)
             }.font(.system(size:13,weight:.medium))
-            Text("Lumen VR   ·   1.8").font(.caption).foregroundStyle(Color.mist.opacity(0.78))
+            if model.online{Text(model.route+(model.battery>=0 ? "   ·   \(model.battery)%":"")+(model.speaking ? "   ·   MIC":"")).font(.caption.monospacedDigit()).foregroundStyle(Color.sea)}
+            Text("Lumen VR   ·   1.9").font(.caption).foregroundStyle(Color.mist.opacity(0.78))
         }.padding(.horizontal,15).padding(.top,40).padding(.bottom,24).frame(width:201)
          .background(Color.black.opacity(0.16))
     }

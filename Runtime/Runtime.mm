@@ -59,6 +59,8 @@ struct XrSwapchain_T {
 static std::set<XrSwapchain> chains;
 static std::set<XrSpace> spaces;
 static bool core11=false;
+static float renderScale=1;
+static int lateFrames=0,clearFrames=0;
 using namespace std;
 using Clock=chrono::steady_clock;
 static vector<string> paths{""};
@@ -70,11 +72,13 @@ static XrTime now(){return chrono::duration_cast<chrono::nanoseconds>(Clock::now
 #include "Tracking.h"
 static constexpr auto stereo=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 
-static constexpr int64_t metalFormats[]={81,71,80,70,MTLPixelFormatRGBA16Float,MTLPixelFormatDepth32Float};
+static constexpr int64_t metalFormats[]={81,71,80,70,MTLPixelFormatRGBA16Float,MTLPixelFormatRGB10A2Unorm,MTLPixelFormatDepth16Unorm,MTLPixelFormatDepth32Float};
 static constexpr int64_t vkFormats[]={VK_FORMAT_B8G8R8A8_SRGB,VK_FORMAT_R8G8B8A8_SRGB,VK_FORMAT_B8G8R8A8_UNORM,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_D32_SFLOAT};
 static constexpr int64_t glFormats[]={GL_SRGB8_ALPHA8,GL_RGBA8,GL_RGBA16F,GL_DEPTH_COMPONENT32F};
 struct Extension { const char *name;uint32_t version;bool enabled=false; };
 static Extension extensions[]={
+    {XR_EXT_HAND_TRACKING_EXTENSION_NAME,XR_EXT_hand_tracking_SPEC_VERSION},
+    {XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME,XR_KHR_composition_layer_depth_SPEC_VERSION},
     {XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,XR_KHR_composition_layer_cylinder_SPEC_VERSION},
     {XR_KHR_COMPOSITION_LAYER_COLOR_SCALE_BIAS_EXTENSION_NAME,XR_KHR_composition_layer_color_scale_bias_SPEC_VERSION},
     {XR_KHR_LOCATE_SPACES_EXTENSION_NAME,XR_KHR_locate_spaces_SPEC_VERSION},
@@ -91,7 +95,11 @@ static bool enabled(const char* name){
 }
 static bool vulkanEnabled(){return enabled(XR_KHR_VULKAN_ENABLE_EXTENSION_NAME)||enabled(XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);}
 static bool glEnabled(){return enabled(XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);}
+struct XrHandTrackerEXT_T {int side;};
+static set<XrHandTrackerEXT> trackers;
 static void freeSession(){
+    for(auto h:trackers)delete h;
+    trackers.clear();fingers={};renderScale=1;lateFrames=clearFrames=0;
     feedbackReady=false;encoder.reset();roomEvents=0;
     attached=running=waiting=begun=stopping=menuFocus=false;
     for(auto g:groups){g->attached=false;g->mask=0;}
@@ -157,12 +165,16 @@ XrResult xrDestroyInstance(XrInstance){freeSession();
     for(auto a:actions)delete a;
     for(auto g:groups)delete g;
     actions.clear();groups.clear();paths={""};vk={};device=nil;initialized=false;return XR_SUCCESS;}
-XrResult xrGetInstanceProperties(XrInstance,XrInstanceProperties* p){strcpy(p->runtimeName,"Lumen");p->runtimeVersion=XR_MAKE_VERSION(1,6,0);return XR_SUCCESS;}
+XrResult xrGetInstanceProperties(XrInstance,XrInstanceProperties* p){strcpy(p->runtimeName,"Lumen");p->runtimeVersion=XR_MAKE_VERSION(1,9,0);return XR_SUCCESS;}
 XrResult xrGetSystem(XrInstance,const XrSystemGetInfo* i,XrSystemId* out){
     if(i->formFactor!=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY)return XR_ERROR_FORM_FACTOR_UNSUPPORTED;
     *out=1;return XR_SUCCESS;
 }
 XrResult xrGetSystemProperties(XrInstance,XrSystemId,XrSystemProperties* p){
+    if(enabled(XR_EXT_HAND_TRACKING_EXTENSION_NAME))
+        for(auto *n=(XrBaseOutStructure*)p->next;n;n=n->next)
+            if(n->type==XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT)
+                ((XrSystemHandTrackingPropertiesEXT*)n)->supportsHandTracking=XR_TRUE;
     p->systemId=1;p->vendorId=0;strcpy(p->systemName,"Lumen Quest");p->graphicsProperties={4096,4096,maxLayers};p->trackingProperties={1,1};return XR_SUCCESS;
 }
 XrResult xrGetMetalGraphicsRequirementsKHR(XrInstance,XrSystemId,XrGraphicsRequirementsMetalKHR* p){p->metalDevice=(__bridge void*)device;return XR_SUCCESS;}
@@ -318,7 +330,7 @@ XrResult xrCreateSwapchain(XrSession,const XrSwapchainCreateInfo*i,XrSwapchain*o
     auto sc=make_unique<XrSwapchain_T>();
     if(i->createFlags&XR_SWAPCHAIN_CREATE_PROTECTED_CONTENT_BIT)return XR_ERROR_FEATURE_UNSUPPORTED;
     sc->count=i->createFlags&XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT?1:3;
-    sc->depth=i->format==values[n-1];
+    sc->depth=i->format==values[n-1]||(graphics==API::metal&&i->format==MTLPixelFormatDepth16Unorm);
     if((sc->depth&&(i->usageFlags&XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT))||
        (!sc->depth&&(i->usageFlags&XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
     sc->width=i->width;sc->height=i->height;sc->layers=i->arraySize;sc->format=i->format;
@@ -406,6 +418,7 @@ XrResult xrLocateViews(XrSession,const XrViewLocateInfo* i,XrViewState* state,ui
     for(int k=0;k<2;k++){views[k].pose=mul(inv(base(i->space)),current.eye[k].pose);views[k].fov=current.eye[k].fov;}
     return XR_SUCCESS;
 }
+#include "Joints.h"
 #include "Layers.h"
 XrResult xrEndFrame(XrSession,const XrFrameEndInfo*end){
     if(!running)return XR_ERROR_SESSION_NOT_RUNNING;
@@ -413,6 +426,13 @@ XrResult xrEndFrame(XrSession,const XrFrameEndInfo*end){
     if(!end)return XR_ERROR_VALIDATION_FAILURE;
     if(end->displayTime<=0)return XR_ERROR_TIME_INVALID;
     auto r=composeFrame(end);
+    if(dynamicEnabled&&XR_SUCCEEDED(r)){
+        // Apps opting in can vary the sub-image extent within a fixed swapchain.
+        bool late=now()>end->displayTime;
+        lateFrames=late?lateFrames+1:0;clearFrames=late?0:clearFrames+1;
+        if(lateFrames>=4){renderScale=max(.65f,renderScale-.05f);lateFrames=0;}
+        if(clearFrames>=90){renderScale=min(1.f,renderScale+.025f);clearFrames=0;}
+    }
     if(XR_SUCCEEDED(r))begun=false;
     return r;
 }
@@ -582,10 +602,15 @@ XrResult xrApplyHapticFeedback(XrSession,const XrHapticActionInfo* info,const Xr
 XrResult xrStopHapticFeedback(XrSession,const XrHapticActionInfo* info){return feedback(info,{});}
 XrResult xrResultToString(XrInstance,XrResult r,char*out){snprintf(out,XR_MAX_RESULT_STRING_SIZE,"XrResult %d",r);return XR_SUCCESS;}
 XrResult xrStructureTypeToString(XrInstance,XrStructureType t,char*out){snprintf(out,XR_MAX_STRUCTURE_NAME_SIZE,"XrStructureType %d",t);return XR_SUCCESS;}
+extern "C" __attribute__((visibility("default"))) float lumenRenderScale(){return renderScale;}
 XrResult xrGetInstanceProcAddr(XrInstance,const char*name,PFN_xrVoidFunction*out){
     *out=nullptr;
 #define PROC(x) if(!strcmp(#x,name)){*out=(PFN_xrVoidFunction)x;return XR_SUCCESS;}
 #include "Functions.inc"
+    if(enabled(XR_EXT_HAND_TRACKING_EXTENSION_NAME)){
+        PROC(xrCreateHandTrackerEXT) PROC(xrDestroyHandTrackerEXT) PROC(xrLocateHandJointsEXT)
+    }
+    if(!strcmp(name,"lumenRenderScale")){*out=(PFN_xrVoidFunction)lumenRenderScale;return XR_SUCCESS;}
     if(core11){PROC(xrLocateSpaces)}
     if(enabled(XR_KHR_LOCATE_SPACES_EXTENSION_NAME)&&!strcmp(name,"xrLocateSpacesKHR")){
         *out=(PFN_xrVoidFunction)xrLocateSpaces;return XR_SUCCESS;

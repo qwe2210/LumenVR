@@ -93,7 +93,7 @@ struct PanelRenderer {
         if (!pipeline) NSLog(@"%@",error);
         CHECK(pipeline);
     }
-    id<MTLCommandBuffer> draw(id<MTLTexture> texture, const BoardView& board) {
+    id<MTLCommandBuffer> draw(id<MTLTexture> texture, const BoardView& board,int width=0,int height=0) {
         auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = texture;
         pass.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -102,6 +102,7 @@ struct PanelRenderer {
         auto cmd = [queue commandBuffer];
         auto encoder = [cmd renderCommandEncoderWithDescriptor:pass];
         CHECK(encoder);
+        if(width&&height)[encoder setViewport:MTLViewport{0,0,double(width),double(height),0,1}];
         [encoder setRenderPipelineState:pipeline];
         [encoder setVertexBytes:&board length:sizeof(board) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];

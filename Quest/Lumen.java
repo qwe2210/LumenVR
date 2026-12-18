@@ -12,6 +12,10 @@ import java.util.*;
 
 public final class Lumen extends Activity {
     private native void pulse(int side,float amplitude,float hz,int micros);
+    volatile int leftBattery=-1,rightBattery=-1;
+    synchronized void batteryChanged(int l,int r){leftBattery=l;rightBattery=r;}
+    final Voice voice=new Voice(this);
+    boolean tuning;
     boolean spatial;
     String area="等待追踪",eyeLevel="等待追踪";
     synchronized int posture(){return spatial?menu.posture:0;}
@@ -34,7 +38,7 @@ public final class Lumen extends Activity {
     int libraryOffset, bitrate, eye=1024, eyeHeight=1024;
     private native void dimensions(int width,int height);
     boolean bareHands;
-    int menuRoll;
+    int menuRoll,maxRate=64;
     String pendingGame;
     final GameMenu menu=new GameMenu();
     final LegalPage legal=new LegalPage();
@@ -62,7 +66,15 @@ public final class Lumen extends Activity {
     String addr="",pin="",usbTicket="",mac="",game="",note="",page="pair";
     JSONArray profiles;
     Studio studio;
-    final Workspace workspace=new Workspace(this);
+    final Workspace workspace=new Workspace(this,0);
+    final Workspace[] screens={workspace,new Workspace(this,1),new Workspace(this,2)};
+    int mouseSlot,pinSlot;
+    boolean pinned;
+    Workspace pointerTarget(){return screens[mouseSlot];}
+    void redrawTools(){for(Workspace w:screens)w.repaint=true;}
+    void releaseDesktopButtons(){
+        for(Workspace w:screens)if(w.held!=0)w.point(w.x,w.y,0,0);
+    }
     final Monitor monitor=new Monitor();
     int actualHz=72,wanted=72;
     long prepare,retryUntil;
@@ -120,16 +132,21 @@ public final class Lumen extends Activity {
         connect();
     }
     protected void onResume(){super.onResume();synchronized(this){background=false;}lifecycle(1);}
-    protected void onPause(){synchronized(this){background=true;reveal=false;dirty=true;workspace.close(true);}lifecycle(0);super.onPause();}
+    protected void onPause(){synchronized(this){background=true;voice.off();reveal=false;dirty=true;workspace.close(true);}lifecycle(0);super.onPause();}
     protected void onDestroy(){
         lifecycle(-1);disconnect();direct.shutdown();
         try{render.join(1500);}catch(InterruptedException ignored){}
         if(studio.tone!=null)studio.tone.release();
         super.onDestroy();
     }
-    synchronized void init(int id,int desktop){player=new Player(id);workspace.player=new Player(desktop);}
-    synchronized void clean(){if(workspace.player!=null){workspace.player.release();workspace.player=null;}if(player!=null){player.release();player=null;}}
+    synchronized void init(int id,int desktop,int second,int third){
+        player=new Player(id);
+        int[] tex={desktop,second,third};
+        for(int i=0;i<3;i++)screens[i].player=new Player(tex[i]);
+    }
+    synchronized void clean(){for(Workspace w:screens)if(w.player!=null){w.player.release();w.player=null;}if(player!=null){player.release();player=null;}}
     synchronized void disconnect(){
+        voice.off();tuning=false;
         if(link!=null)link.close();
         menu.reset();quiet();link=null; online=playing=false;if(direct!=null)direct.listen=wifi;pin="";page="pair";note="";dirty=true;
         workspace.reopening=false;workspace.close(false);workspace.access=0;monitor.reset();retryUntil=0;pendingGame=null;
@@ -200,13 +217,14 @@ public final class Lumen extends Activity {
         if(p2p&&owner.isEmpty()){note="请先建立直连网络";return;}
         if(wifi && !Patterns.IP_ADDRESS.matcher(addr).matches()){note="请填写 Mac 的 IPv4 地址";return;}
         if(!wifi&&usbTicket.isEmpty()){note="请在 Mac 上点「连接 Quest 3」或「重试 USB」";return;}
-        if(wifi&&!p2p&&pin.length()!=6){note="请输入 6 位配对码";return;}
+        String credential=wifi&&!p2p&&pin.isEmpty()?profile.ticket(addr):pin;
+        if(wifi&&!p2p&&credential.length()!=6&&credential.length()!=76){note="请输入 6 位配对码";return;}
         if(p2p&&(!addr.startsWith(owner.substring(0,owner.lastIndexOf('.')+1))||addr.equals(owner))){
             note="请选择直连网络中的 Mac";return;
         }
         if(wifi)getPreferences(0).edit().putString("addr",addr).apply();
         int transport=p2p?Handshake.DIRECT:wifi?Handshake.LAN:Handshake.USB;
-        reveal=false;note="正在连接 Mac…";link=new Link(this,wifi?addr:"127.0.0.1",p2p?"":wifi?pin:usbTicket,p2p?owner:"",transport);link.start();
+        reveal=false;note="正在连接 Mac…";link=new Link(this,wifi?addr:"127.0.0.1",p2p?"":wifi?credential:usbTicket,p2p?owner:"",transport);link.start();
     }
     void applyProfile(int id){
         JSONObject cfg=profiles==null?null:profiles.optJSONObject(id);
@@ -215,29 +233,43 @@ public final class Lumen extends Activity {
         if((w==1832&&h==1920)||(w==2064&&h==2208)||((w==1024||w==1280||w==1536||w==1920)&&w==h)){
             eye=w;eyeHeight=h;dimensions(w,h);
         }
-        bitrate=cfg.optInt("mbps",64);wanted=cfg.optInt("hz",72);
+        bitrate=maxRate=cfg.optInt("mbps",64);wanted=cfg.optInt("hz",72);
         if(player!=null){player.eye=eye;player.height=eyeHeight;}
     }
     synchronized int desktopFrame(float[] values,boolean focus){
         if((!focus||background)&&workspace.requested)workspace.close(true);
-        return workspace.frame(values);
+        Arrays.fill(values,0);
+        for(Workspace w:screens)if(w.requested&&w.frame(w.output)!=0){
+            if(!w.minimized)System.arraycopy(w.output,0,values,30*w.slot,30);
+        }
+        if(!workspace.visible)return 0;
+        if(!pointerTarget().visible||pointerTarget().minimized)mouseSlot=0;
+        if(!screens[pinSlot].visible||screens[pinSlot].minimized)pinned=false;
+        if(dirty){redrawTools();dirty=false;}
+        return pinned?9+pinSlot:1;
     }
-    synchronized Bitmap desktopPanel(float x,float y,int button,float wheel,int u,int v,boolean tap,boolean down){
-        workspace.ray(x,y,button,wheel);
-        return workspace.panel(u,v,tap,down);
+    synchronized Bitmap desktopPanel(int slot,float x,float y,int button,float wheel,int u,int v,boolean tap){
+        Workspace w=screens[slot];
+        if(!w.visible||w.minimized||pinned)return null;
+        if((x>=0||tap)&&mouseSlot!=slot&&!pointerTarget().mouseDrag&&pointerTarget().held==0){
+            mouseSlot=slot;
+        }
+        if(x>=0&&mouseSlot==slot)w.ray(x,y,button,wheel);
+        else if(w.held!=0&&!w.mouseDrag)w.point(w.x,w.y,0,0);
+        return w.panel(u,v,tap);
     }
     synchronized Bitmap performance(boolean force){return monitor.draw(this,actualHz,force);}
-    synchronized boolean showMonitor(){return monitor.enabled&&playing&&!workspace.visible&&!menu.drawing();}
+    synchronized boolean showMonitor(){return (monitor.enabled||voice.sending)&&playing&&!workspace.visible&&!menu.drawing();}
     synchronized int refresh(int actual){actualHz=actual;return page.equals("launch")?wanted:72;}
-    public synchronized boolean dispatchGenericMotionEvent(android.view.MotionEvent e){return workspace.mouse(e)||super.dispatchGenericMotionEvent(e);}
-    public synchronized boolean dispatchTouchEvent(android.view.MotionEvent e){return workspace.mouse(e)||super.dispatchTouchEvent(e);}
+    public synchronized boolean dispatchGenericMotionEvent(android.view.MotionEvent e){return !pinned&&pointerTarget().mouse(e)||super.dispatchGenericMotionEvent(e);}
+    public synchronized boolean dispatchTouchEvent(android.view.MotionEvent e){return !pinned&&pointerTarget().mouse(e)||super.dispatchTouchEvent(e);}
     void play(String id){
         workspace.close(true);monitor.reset();menu.reset();menu.select(menu.seated());game="OpenXR";
         try{studio.active=Integer.parseInt(id);applyProfile(studio.active);}catch(NumberFormatException ignored){}
         prepare=SystemClock.elapsedRealtime();
         try{game=games.optString(Integer.parseInt(id),"OpenXR");}catch(NumberFormatException ignored){}
         page="launch";pendingGame=id;start=0;dirty=true;}
-    void home(){workspace.close(true);menu.reset();pendingGame=null;quiet();if(page.equals("launch")||playing)link.request("stop");playing=false;page="home";note="";player.reset();dirty=true;}
+    void home(){voice.off();tuning=false;workspace.close(true);menu.reset();pendingGame=null;quiet();if(page.equals("launch")||playing)link.request("stop");playing=false;page="home";note="";player.reset();dirty=true;}
     synchronized void message(Link who,JSONObject m)throws Exception{
         if(link!=who)return;
         String op=m.getString("op");
@@ -246,7 +278,14 @@ public final class Lumen extends Activity {
         Log.i("Lumen","Host: "+op);
         dirty=true;note="";
         switch(op){
+            case "voice":voice.granted(m.optBoolean("ok"));break;
+            case "shot":note=t(m.optBoolean("ok")?"截图已请求":"请在 Mac 允许截图或稍后重试");break;
+            case "trusted":
+                if(online&&who.mode==Handshake.LAN)note=profile.remember(who.ip,mac,m.optString("token"))?t("已记住这台 Mac"):t("保存失败");
+                break;
+            case "route":who.udp=m.optBoolean("udp");break;
             case "home":
+                who.routes(m);
                 spatial=m.optInt("tracking",1)>=2;
                 eye=m.optInt("eye",1024);
                 eyeHeight=m.optInt("eyeHeight",eye);
@@ -276,14 +315,27 @@ public final class Lumen extends Activity {
                 workspace.access=m.optInt("access");
                 if(workspace.access==0)workspace.close(false);
                 break;
-            case "desktopReady":if(background)workspace.close(true);else workspace.ready(m);break;
+            case "hideScreen":{
+                int i=m.optInt("slot");
+                if(i==1||i==2){screens[i].close(false);}
+                break;
+            }
+            case "desktopReady":{
+                int i=m.optInt("slot");
+                if(background)workspace.close(true);
+                else if(workspace.requested&&i>=0&&i<3){
+                    Workspace w=screens[i];w.requested=true;w.start=SystemClock.elapsedRealtime();
+                    w.access=workspace.access;w.ready(m);
+                }
+                break;
+            }
             case "desktopClosed":
                 if(workspace.reopening){workspace.reopening=false;if(!background)workspace.open();break;}
                 workspace.close(false);
                 if(m.optBoolean("denied"))note="请先在 Mac 上开启桌面共享";
                 if(m.optBoolean("error"))note="未收到桌面画面，请检查 Mac 权限和画质";
                 break;
-            case "ended":workspace.close(true);quiet();menu.reset();
+            case "ended":voice.off();tuning=false;workspace.close(true);quiet();menu.reset();
                 if(playing||page.equals("launch")){note=playing?"已返回房间":"未收到双眼画面，请检查游戏兼容性";playing=false;page="home";player.reset();}
                 break;
             case "error": workspace.close(true);if(page.equals("launch")){menu.reset();quiet();playing=false;page="home";player.reset();}note=m.getString("text");break;
@@ -291,12 +343,22 @@ public final class Lumen extends Activity {
     }
     synchronized void video(Link who,byte[] buf){
         if(link!=who||player==null||!page.equals("launch"))return;
-        try{player.decode(buf);}catch(Exception e){Log.e("Lumen","Decoder",e);home();note="视频解码失败";}
+        try{
+            player.decode(buf);
+            if(player.window.repair){
+                player.window.repair=false;
+                if(who.modern)who.request("repair");
+            }
+        }catch(Exception e){Log.e("Lumen","Decoder",e);home();note="视频解码失败";}
     }
     // Called on the GL thread. The texture and the pose metadata are latched together.
     synchronized byte[] tick(byte[] input,boolean toggle,boolean back,float[] matrix){
-        if(workspace.requested&&(toggle||back)){workspace.close(true);toggle=back=false;}
+        if(workspace.requested&&pinned&&toggle){pinned=false;dirty=true;}
+        else if(workspace.requested&&!pinned&&(toggle||back)){workspace.close(true);toggle=back=false;}
         if(!online||!page.equals("launch")||player==null)return null;
+        if(!menu.open)tuning=false;
+        voice.held=!menu.drawing()&&(!workspace.requested||pinned)&&(input[161]&2)!=0;
+        if(voice.ptt&&voice.sending)input[161]&=~2;
         boolean consumed=menu.navigate(toggle,back);
         if(consumed){
             dirty=true;
@@ -315,7 +377,7 @@ public final class Lumen extends Activity {
         if(modern&&playing)monitor.sample(this,actualHz);
         input[0]=2;
         if(!playing) Arrays.fill(input,89,241,(byte)0);
-        else menu.filter(input,consumed||workspace.requested);
+        else menu.filter(input,consumed||(workspace.requested&&!pinned));
         if(spatial){
             long now=SystemClock.elapsedRealtime();
             for(int i=0;i<2;i++){
@@ -330,7 +392,9 @@ public final class Lumen extends Activity {
                 eyeLevel=(flags&1)!=0?String.format(Locale.ROOT,t("实际眼高 %.2f 米"),h):"地面高度不可用";
             }
         }
-        link.post(spatial?input.clone():Arrays.copyOf(input,241));
+        boolean joints=link.modern&&playing&&VideoWindow.hasHands(input);
+        player.window.record(input,System.nanoTime()/1000);
+        link.post(Arrays.copyOf(input,!spatial?241:joints?input.length:433));
         try{
             byte[] updated=player.update(matrix);
             if(updated!=null&&!playing){studio.played();Log.i("Lumen","Stereo visible");playing=true;dirty=true;}
@@ -456,8 +520,12 @@ public final class Lumen extends Activity {
             }
             if(!password.isEmpty())btn(reveal?"隐藏密码":"显示密码",483,509,219,83,slate,()->reveal=!reveal);
         }else{
-            label("局域网配对码",76,551,30,muted,false);
-            btn(pin.isEmpty()?"输入 6 位数字":digits(pin),76,570,626,98,!enteringIP?purple:slate,()->enteringIP=false);
+            boolean known=profile.prefs.contains("host."+addr);
+            if(known){
+                fitLabel(profile.prefs.getString("host."+addr,"Mac"),76,551,413,30,mint);
+                btn("忘记",510,501,191,64,slate,()->profile.forget(addr));
+            }else label("局域网配对码",76,551,30,muted,false);
+            btn(pin.isEmpty()?(known?"已信任 · 直接进入":"输入 6 位数字"):digits(pin),76,570,626,98,!enteringIP?purple:slate,()->enteringIP=false);
         }
         btn(link==null?"进入串流房间   →":"取消连接",76,698,626,100,mint,this::connect);
         if(p2p&&!manual){
@@ -507,6 +575,7 @@ public final class Lumen extends Activity {
         label(title,x,y,size,color,true);
     }
     void settingsPage(boolean show){
+        tuning=false;
         if(menu.showSettings(show)){
             dirty=true;
             Log.i("Lumen",show?"Game menu settings":"Game menu main");
@@ -549,6 +618,7 @@ public final class Lumen extends Activity {
         dirty=true;
     }
     void gameSettings(){
+        btn("画面与语音",669,35,393,94,slate,()->tuning=true);
         label("L U M E N    /    游戏设置",158,89,32,mint,true);
         btn("返回菜单",1100,35,264,94,slate,()->settingsPage(false));
         boolean seated=menu.seated();
@@ -572,6 +642,7 @@ public final class Lumen extends Activity {
     }
     Bitmap sky(int i){return studio.asset(i==0?"rooms/lodge.jpg":"rooms/loft.jpg");}
     void freeSky(Bitmap b){b.recycle();}
+    synchronized int imageStyle(){return studio.image();}
     synchronized int ambience(boolean available){
         studio.reality=available;
         if(!available&&studio.room==3){
@@ -580,17 +651,18 @@ public final class Lumen extends Activity {
         // Locomotion belongs to the local room, including pairing and reconnect.
         // Reserve the sticks for the game as soon as its launch begins.
         boolean travel=studio.walking&&!page.equals("launch");
-        return studio.room|(travel?4:0)|((menuRoll+12)<<8);
+        return studio.room|(travel?4:0)|((menuRoll+12)<<8)|(studio.speed<<16)|(studio.turn<<18);
     }
     synchronized int feedback(){return studio.flags();}
-    synchronized void adjustScreen(float w,float d,float x,float y){workspace.place(w,d,x,y);}
+    synchronized void adjustScreen(int slot,float w,float d,float x,float y){screens[slot].place(w,d,x,y);}
     Bitmap gamePanel(int x,int y,boolean click,boolean changed){
         long now=SystemClock.elapsedRealtime();
         if(!dirty)studio.before(x,y,click&&menu.acceptsClick());
         if(!menu.open)return null;
         if(!dirty&&!changed&&now<menu.nextPaint)return null;
         dirty=false;menu.nextPaint=now+1000;hits.clear();bitmap.eraseColor(Color.TRANSPARENT);
-        if(menu.settings){studio.surface(5,5,1430,890,52);gameSettings();}
+        if(tuning&&menu.settings){studio.surface(5,5,1430,890,52);studio.tune();}
+        else if(menu.settings){studio.surface(5,5,1430,890,52);gameSettings();}
         else studio.game(now);
         return bitmap;
     }
