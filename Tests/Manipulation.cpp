@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../Quest/Manipulation.h"
+#include "../Quest/RoomMotion.h"
 #include "../Quest/Screen.h"
 #include <cassert>
 #include <cstdio>
@@ -78,6 +78,29 @@ int main(){
     points[0]={-.1f,0,0};points[1]={.3f,0,0};assert(move(3));
     points[0]={-.3f,0,0};points[1]={.5f,0,0};assert(move(3));
     assert(fabsf(w-2)<.00001f&&fabsf(pos.x+.1f)<.00001f);
+    RoomMotion motion;
+    XrTime tm=1000000000;
+    auto step=[&](float x,float y,bool on=true,bool visible=true){
+        return motion.step(zeroPose,x,y,tm+=14000000,visible,on);
+    };
+    assert(step(0,1).z==0); // Twisting a held stick after a transition cannot start motion.
+    step(0,0);
+    for(int i=0;i<80;i++)step(0,1);
+    assert(motion.offset.z<-.9f&&motion.offset.x==0);
+    assert(step(0,0).z==0&&step(.05f,.1f).x==0);
+    for(int i=0;i<500;i++)step(0,1);
+    assert(fabsf(motion.offset.z+3.87f)<.0001f);
+    assert(step(1,0,false).x==0&&step(1,0).x==0);
+    step(0,0,false,false);assert(dot(motion.offset,motion.offset)==0);
+    assert(RoomMotion::limit({-1.6f,0,-.1f},{-1.7f,0,-.1f}).x> -1.64f);
+    for(float x:{-.7f,0.f,.85f}){
+        V center={x,0,-1.7f},user={.14f,0,.2f};
+        V forward=rot(towardUser(center,user,zeroPose.orientation),{0,0,1});
+        assert(Manipulation::length(cross(forward,user-center))<.0001f);
+    }
+    assert(rot(correctedYaw(zeroPose.orientation,-1),{-1,0,0}).y>0);
+    assert(rot(correctedYaw(zeroPose.orientation,1),{1,0,0}).y>0);
+    puts("Room travel, neutral rearm, walls, furniture, viewer-facing yaw and tilt passed");
     puts("Stereo heading, detached settings ray, wrist rotation and off-centre grip passed");
     puts("Contact rearming, one/two-hand capture, rim resizing, width limits and desktop hit isolation passed");
 }

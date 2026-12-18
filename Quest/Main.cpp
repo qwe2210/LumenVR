@@ -15,7 +15,7 @@
 #include "Room.h"
 #include "Refresh.h"
 #include "Screen.h"
-#include "Manipulation.h"
+#include "RoomMotion.h"
 #include "Hands.h"
 #include "Spatial.h"
 static std::atomic<int> targetSize{(1920<<16)|1920};
@@ -220,13 +220,17 @@ struct App{
         }
     }
     Manipulation drag;
+    RoomMotion walk;
+    Q panelYaw{0,0,0,1},desktopYaw{0,0,0,1},grabAxes{0,0,0,1};
+    int menuRoll=0;
+    bool travel=false;
     GrabRay rays[2];
     bool waitGrip[2]{},settingsVisible=false;
     Pose drawer=zeroPose;
     Contact touches[2];
     float panelWidth=1.94f;
     int side=-1,toolbarOwner=-1;
-    bool manipulate(Tracking& tr,Pose plane,Screen s,V& pos,float& width,bool desktop){
+    bool manipulate(Tracking& tr,Pose& plane,Screen s,float& width,bool desktop){
         int mask=0,edge=0;
         V points[2]{};
         for(int i=0;i<2;++i){
@@ -250,9 +254,43 @@ struct App{
             }
             mask|=1<<i;
             if(rim)edge=u>.5f?1:-1;
-            points[i]=rays[i].point(pos+r.position,dir);
         }
-        return drag.move(mask,points,edge,pos,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
+        if(!mask){drag.reset();return false;}
+        // Measure the entire grab in its initial axes. Turning the surface
+        // towards the viewer must not feed back into the next input sample.
+        bool begin=drag.mask!=mask;
+        if(begin)grabAxes=plane.orientation;
+        Q fromWorld=inv({grabAxes,{}}).orientation;
+        for(int i=0;i<2;++i)if(mask&(1<<i)){
+            Pose ray=tr.hand[i].aim;
+            V dir=rot(fromWorld,rot(ray.orientation,{0,0,-1}));
+            if(begin){
+                Pose localRay=mul(inv(plane),ray);
+                float u,v,t;
+                if(s.intersect(localRay.position,dir,u,v,t,.16f))rays[i].start(dir,t);
+            }
+            points[i]=rays[i].point(rot(fromWorld,ray.position),dir);
+        }
+        V pos=rot(fromWorld,plane.position);
+        drag.move(mask,points,edge,pos,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
+        V head=(tr.eye[0].pose.position+tr.eye[1].pose.position)*.5f;
+        V eye=rot(fromWorld,head);
+        pos.z=std::clamp(pos.z,eye.z-(desktop?3.8f:3.5f),eye.z-(desktop?.48f:.44f));
+        V center=rot(grabAxes,pos);
+        // Keep the grab point under the pointer as the panel turns.
+        Q& yaw=desktop?desktopYaw:panelYaw;
+        int roll=!desktop&&overlay?menuRoll:0;
+        V axis=(drag.reference-drag.pivot)*(width/drag.width);
+        V held=center+rot(grabAxes,axis);
+        if(!drag.edge){
+            for(int step=0;step<3;++step){
+                yaw=towardUser(center,head,yaw);
+                center=held-rot(correctedYaw(yaw,roll),axis);
+            }
+        }
+        plane.orientation=correctedYaw(yaw,roll);
+        plane.position=center;
+        return true;
     }
     bool dragPinch[2]{};
     void handles(Mesh& hud,Pose plane,Screen s,float u,float v,bool desktop){
@@ -297,19 +335,14 @@ struct App{
         if(first||(held && now-held>700000000)){
             drag.reset();touches[0].clear();touches[1].clear();
             panelWidth=overlay?1.54f:1.94f;
-            first=false;panel=roomAnchor(tr.eye);
+            first=false;panel=roomAnchor(tr.eye);panelYaw=panel.orientation;
             for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
             panel.position=panel.position+rot(panel.orientation,overlay?V{0,-.06f,-1.42f}:V{0,-.09f,-1.68f});
             if(held)held=now+10000000000LL;
         }
         auto point=[&](V a){return panel.position+rot(panel.orientation,a);};
-        V pos=rot(inv(panel).orientation,panel.position);
-        bool moving=manipulate(tr,panel,{panelWidth,panelWidth*.625f,0},pos,panelWidth,false);
-        if(moving){
-            V headLocal=rot(inv(panel).orientation,head.position);
-            pos.z=std::clamp(pos.z,headLocal.z-3.5f,headLocal.z-.44f);
-            panel.position=rot(panel.orientation,pos);
-        }
+        panel.orientation=correctedYaw(panelYaw,overlay?menuRoll:0);
+        bool moving=manipulate(tr,panel,{panelWidth,panelWidth*.625f,0},panelWidth,false);
         float w=panelWidth*.5f,h=w*.625f;
         Vertex a={point({-w,h,0}),{0,0,-1}},b={point({w,h,0}),{1,0,-1}},c={point({w,-h,0}),{1,1,-1}},d={point({-w,-h,0}),{0,1,-1}};
         hud.data.insert(hud.data.end(),{a,b,c,a,c,d});
@@ -349,7 +382,7 @@ struct App{
         if(first||center!=int(info[23])){
             drag.reset();touches[0].clear();touches[1].clear();toolbarOwner=-1;
             first=false;center=int(info[23]);
-            anchor=roomAnchor(tr.eye);
+            anchor=roomAnchor(tr.eye);desktopYaw=anchor.orientation;
             settingsVisible=false;
             for(int i=0;i<2;++i)waitGrip[i]=tr.hand[i].squeeze>.32f;
             owner=-1;
@@ -368,11 +401,12 @@ struct App{
         // Adjusting the desktop never pushes the tools out from under a ray.
         float shift=info[22]>600?.43f:.085f;
         V pos={info[20],info[19]+shift,-info[18]};
-        auto place=[&](){return Pose{anchor.orientation,anchor.position+rot(anchor.orientation,pos)};};
+        auto place=[&](){return Pose{desktopYaw,anchor.position+rot(anchor.orientation,pos)};};
         Pose plane=place();
         float width=s.w;
-        bool moving=!editing&&toolbarOwner<0&&manipulate(tr,plane,s,pos,width,true);
+        bool moving=!editing&&toolbarOwner<0&&manipulate(tr,plane,s,width,true);
         if(moving){
+            pos=mul(inv(anchor),plane).position;
             owner=toolbarOwner=-1;
             pos.x=std::clamp(pos.x,-1.3f,1.3f);
             pos.y=std::clamp(pos.y,shift-.95f,shift+1.2f);
@@ -437,7 +471,7 @@ struct App{
                 if(px<0||toolbarOwner==i||near){px=int(1440*u);py=int(info[22]*(v-start)/(end-start));toolbarDown=down;}
             }else if(!editing&&v<=1&&!tap&&toolbarOwner<0){
                 if(tapped)owner=i;
-                x=u;y=v;button=owner==i?1:0;wheel=hand.y;
+                x=u;y=v;button=owner==i?1:0;wheel=travel&&!i?0:hand.y;
             }
         }
         auto bmp=env->CallObjectMethod(activity,desktopPanel,x,y,button,wheel,px,py,(jboolean)tap,(jboolean)toolbarDown);
@@ -512,7 +546,19 @@ struct App{
             }
             bool workspace=env->CallIntMethod(activity,desktopFrame,desktopValues,(jboolean)focus);
             if(desktopOpen!=workspace){first=true;desktopOpen=workspace;}
-            int room=env->CallIntMethod(activity,ambience,(jboolean)reality.available);
+            int prefs=env->CallIntMethod(activity,ambience,(jboolean)reality.available);
+            int room=prefs&3;
+            menuRoll=((prefs>>8)&255)-12;
+            bool interior=!playing&&room<2;
+            travel=interior&&(prefs&4)&&focus&&!overlay;
+            bool canWalk=travel&&!drag.mask&&!optical.shown[0]&&(!workspace||
+                (owner<0&&toolbarOwner<0&&!settingsVisible));
+            V delta=walk.step(roomAnchor(t.eye),t.hand[0].x,t.hand[0].y,end.displayTime,interior,canWalk);
+            // Subtract the same translation from all stationary local surfaces.
+            panel.position=panel.position-delta;
+            anchor.position=anchor.position-delta;
+            drawer.position=drawer.position-delta;
+            painter.environment.travel=walk.offset;
             real=reality.enable(session,!playing&&room==3&&focus);
             painter.environment.mode=room==3&&!real?2:room;
             painter.environment.lift=sample.space.flags&HasFloor?sample.space.floorY+1.58f:0;

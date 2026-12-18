@@ -7,6 +7,10 @@ final class Language {
     static String t(String text){
         if(!english)return text;
         switch(text){
+            case "左摇杆移动（山居与公寓）":return "Left stick movement in lodge and loft";
+            case "菜单倾角":return "Menu tilt";
+            case "抬高左侧":return "Lift left";
+            case "抬高右侧":return "Lift right";
             case "正在验证连接…":return "Verifying connection…";
             case "正在加载应用库…":return "Loading your library…";
             case "平稳 36 FPS":return "Steady 36 FPS";

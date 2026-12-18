@@ -34,6 +34,7 @@ public final class Lumen extends Activity {
     int libraryOffset, bitrate, eye=1024, eyeHeight=1024;
     private native void dimensions(int width,int height);
     boolean bareHands;
+    int menuRoll;
     String pendingGame;
     final GameMenu menu=new GameMenu();
     final LegalPage legal=new LegalPage();
@@ -96,6 +97,7 @@ public final class Lumen extends Activity {
         menu.select(getPreferences(0).getBoolean("seated",false));
         menu.vibration=getPreferences(0).getBoolean("vibration",true);
         studio=new Studio(this);
+        menuRoll=Math.max(-12,Math.min(12,getPreferences(0).getInt("menuRoll",0)));
         profile=new Profile(this);direct=new Direct(this);handlePairing(getIntent());
         lifecycle(0);render=new Thread(this::loop,"Lumen OpenXR");render.start();
     }
@@ -541,6 +543,11 @@ public final class Lumen extends Activity {
         c.drawCircle(x+(on?73:27),y,21,paint);
         RectF r=new RectF(76,y-76,1364,y+76);studio.bind(r,action);studio.hover(r,26);
     }
+    void tilt(int steps){
+        menuRoll=Math.max(-12,Math.min(12,steps));
+        getPreferences(0).edit().putInt("menuRoll",menuRoll).apply();
+        dirty=true;
+    }
     void gameSettings(){
         label("L U M E N    /    游戏设置",158,89,32,mint,true);
         btn("返回菜单",1100,35,264,94,slate,()->settingsPage(false));
@@ -555,10 +562,13 @@ public final class Lumen extends Activity {
             monitor.enabled=!monitor.enabled;
             getPreferences(0).edit().putBoolean("monitor",monitor.enabled).apply();
         });
-        label(eyeLevel,116,724,29,ink,true);
-        if(!area.equals(eyeLevel))label(area,116,773,28,muted,false);
-        if(seated)btn("重新校准坐高",986,691,304,94,slate,()->selectPosture(true));
-        label(bareHands?"食指捏合选择    ·    中指长捏关闭菜单":"B 返回游戏菜单    ·    左手菜单键继续游戏",76,855,27,muted,false);
+        label("菜单倾角",111,729,32,ink,true);
+        label(String.format(Locale.ROOT,"%+.1f°",menuRoll*.5f),373,729,30,mint,true);
+        btn("抬高左侧",555,674,273,85,slate,()->tilt(menuRoll-1));
+        btn("重置",841,674,180,85,slate,()->tilt(0));
+        btn("抬高右侧",1034,674,295,85,slate,()->tilt(menuRoll+1));
+        fitLabel(t(eyeLevel)+(area.equals(eyeLevel)?"":"   ·   "+t(area)),112,831,seated?846:1182,26,muted);
+        if(seated)btn("重新校准坐高",986,776,343,81,slate,()->selectPosture(true));
     }
     Bitmap sky(int i){return studio.asset(i==0?"rooms/lodge.jpg":"rooms/loft.jpg");}
     void freeSky(Bitmap b){b.recycle();}
@@ -567,7 +577,8 @@ public final class Lumen extends Activity {
         if(!available&&studio.room==3){
             studio.room=2;note="系统透视暂不可用";dirty=true;
         }
-        return studio.room;
+        boolean travel=online&&!page.equals("launch")&&studio.walking;
+        return studio.room|(travel?4:0)|((menuRoll+12)<<8);
     }
     synchronized int feedback(){return studio.flags();}
     synchronized void adjustScreen(float w,float d,float x,float y){workspace.place(w,d,x,y);}

@@ -32,7 +32,8 @@ func adbUSB(_ pin:String,_ ip:String?)->String? {
         do{try p.run();p.waitUntilExit();return p.terminationStatus==0}catch{return false}
     }
     guard ip != nil || invoke(["reverse","tcp:\(port)","tcp:\(port)"]) else{return "未找到已授权的 USB 设备，请检查数据线和调试权限。"}
-    var args=["shell","am","start","-n","studio.lumen.bridge/.Lumen","--es","lumenUSB",pin]
+    var args=["shell","am","start","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER",
+              "-c","com.oculus.intent.category.VR","-n","studio.lumen.bridge/.Lumen","--es","lumenUSB",pin]
     if let ip {args += ["--es","lumenLAN",ip]}
     guard invoke(args) else{return "请先在 Quest 上安装 Lumen。"}
     return nil

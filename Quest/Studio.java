@@ -23,7 +23,7 @@ final class Studio {
     final ArrayList<String> ids=new ArrayList<>();
     final HashSet<Integer> favorites=new HashSet<>();
     int room,active=-1;
-    boolean reality,sounds,recenter,clicked;
+    boolean reality,sounds,recenter,clicked,walking;
     RectF hot,pressed;
     String last="";
     long until,changed,paintAt;
@@ -32,6 +32,7 @@ final class Studio {
         this.ui=ui;c=ui.c;p=ui.paint;prefs=ui.getPreferences(0);
         room=Math.max(0,Math.min(3,prefs.getInt("room",0)));
         sounds=prefs.getBoolean("uiSound",true);
+        walking=prefs.getBoolean("walking",true);
         logo=asset("brand.png");coast=asset("coast.png");
     }
     Bitmap asset(String path){
@@ -241,14 +242,15 @@ final class Studio {
                 room=n;prefs.edit().putInt("room",n).apply();
             });
         }
-        option(390,"界面提示音",sounds,()->{sounds=!sounds;prefs.edit().putBoolean("uiSound",sounds).apply();});
-        option(497,"手柄震动",ui.menu.vibration,ui::vibration);
-        ui.label("语言",192,667,34,ui.ink,true);
-        ui.btn(Language.english?"简体中文":"English",928,607,325,88,ghost,()->{
+        option(366,"左摇杆移动（山居与公寓）",walking,()->{walking=!walking;prefs.edit().putBoolean("walking",walking).apply();});
+        option(469,"界面提示音",sounds,()->{sounds=!sounds;prefs.edit().putBoolean("uiSound",sounds).apply();});
+        option(572,"手柄震动",ui.menu.vibration,ui::vibration);
+        ui.label("语言",192,757,34,ui.ink,true);
+        ui.btn(Language.english?"简体中文":"English",311,700,322,88,ghost,()->{
             Language.english=!Language.english;prefs.edit().putBoolean("english",Language.english).apply();
         });
-        ui.btn("开源许可与版权",190,729,465,86,ghost,()->ui.legal.open(ui));
-        ui.label("Lumen VR    1.8",964,786,29,ui.muted,false);
+        ui.btn("开源许可与版权",692,700,561,88,ghost,()->ui.legal.open(ui));
+        ui.label("Lumen VR    1.8",193,834,23,ui.muted,false);
     }
     void back(){ui.page=ui.online?"home":"pair";ui.note="";}
     void option(int y,String title,boolean selected,Runnable action){
