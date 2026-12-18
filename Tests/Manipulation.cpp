@@ -68,11 +68,27 @@ int main(){
         }
     }
     // A wrist turn must move the held point even when the grip is stationary.
-    GrabRay ray;ray.start({0,0,-1},1.6f);
-    V hit=ray.point({0,0,0},{.6f,0,-.8f});
-    assert(fabsf(hit.x-1.2f)<1.e-5f&&hit.z==-1.6f);
-    V second=ray.point({.1f,.2f,.3f},{.6f,0,-.8f});
-    assert(Manipulation::length(second-hit-V{.1f,.2f,.3f})<.00001f);
+    Orbit orbit;
+    orbit.distance=1.6f;orbit.arm=.34f;
+    assert(orbit.update(.34f,.13f,.01f,.44f,4.5f)==1.6f);
+    assert(orbit.update(.34f,1,.01f,.44f,4.5f)>1.6f);
+    assert(fabsf(orbit.update(.34f,-1,.01f,.44f,4.5f)-1.6f)<.00001f);
+    for(int k=0;k<200;++k)orbit.update(.34f,-1,.014f,.44f,4.5f);
+    assert(orbit.distance==.44f);
+    for(int k=0;k<200;++k)orbit.update(.34f,1,.014f,.44f,4.5f);
+    assert(orbit.distance==4.5f);
+    for(int i=-180;i<=180;++i){
+        float a=i*.017453293f;
+        V d={sinf(a),0,-cosf(a)},o={.22f,-.2f,-.27f};
+        for(V grab:{V{},V{-.55f,.13f,0},V{.31f,-.07f,.05f}}){
+            V c=Orbit::center(o,d,grab,1.68f,.44f);
+            assert(fabsf(Manipulation::length(c)-1.68f)<.00001f);
+            Q q=towardUser(c,{0,0,0},zeroPose.orientation);
+            V world=c+rot(q,grab);
+            assert(Manipulation::length(cross(world-o,d))<.0002f);
+        }
+    }
+    puts("Full 360 degree grab orbit, off-axis contact, thumbstick distance and clamps passed");
     // Off-centre two-hand scaling keeps the picked midpoint pinned.
     drag.reset();pos={0,0,0};w=1;
     points[0]={-.1f,0,0};points[1]={.3f,0,0};assert(move(3));
@@ -86,7 +102,7 @@ int main(){
     assert(step(0,1).z==0); // Twisting a held stick after a transition cannot start motion.
     step(0,0);
     for(int i=0;i<80;i++)step(0,1);
-    assert(motion.offset.z<-.9f&&motion.offset.x==0);
+    assert(motion.offset.z< -1.6f&&motion.offset.x==0);
     assert(step(0,0).z==0&&step(.05f,.1f).x==0);
     for(int i=0;i<500;i++)step(0,1);
     assert(fabsf(motion.offset.z+3.87f)<.0001f);

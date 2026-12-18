@@ -224,7 +224,8 @@ struct App{
     Q panelYaw{0,0,0,1},desktopYaw{0,0,0,1},grabAxes{0,0,0,1};
     int menuRoll=0;
     bool travel=false;
-    GrabRay rays[2];
+    Orbit orbit;
+    float interval=0;
     bool waitGrip[2]{},settingsVisible=false;
     Pose drawer=zeroPose;
     Contact touches[2];
@@ -250,44 +251,52 @@ struct App{
             if(!latch){
                 if(!hit||!(grip||(handle&&selecting&&!prevClick[i])))continue;
                 dragPinch[i]=!grip;
-                rays[i].start(dir,t);
             }
             mask|=1<<i;
-            if(rim)edge=u>.5f?1:-1;
+            if(rim&&dragPinch[i])edge=u>.5f?1:-1;
         }
         if(!mask){drag.reset();return false;}
-        // Measure the entire grab in its initial axes. Turning the surface
-        // towards the viewer must not feed back into the next input sample.
         bool begin=drag.mask!=mask;
-        if(begin)grabAxes=plane.orientation;
+        V head=(tr.eye[0].pose.position+tr.eye[1].pose.position)*.5f;
+        if(begin){
+            grabAxes=plane.orientation;
+            orbit.distance=Manipulation::length(plane.position-head);
+        }
         Q fromWorld=inv({grabAxes,{}}).orientation;
+        float reach=0;
+        V origin{},direction{};
         for(int i=0;i<2;++i)if(mask&(1<<i)){
             Pose ray=tr.hand[i].aim;
-            V dir=rot(fromWorld,rot(ray.orientation,{0,0,-1}));
+            origin=ray.position-head;
+            direction=rot(ray.orientation,{0,0,-1});
+            reach+=Manipulation::length(origin)*(mask==3?.5f:1.f);
             if(begin){
                 Pose localRay=mul(inv(plane),ray);
                 float u,v,t;
-                if(s.intersect(localRay.position,dir,u,v,t,.16f))rays[i].start(dir,t);
+                orbit.radii[i]=s.intersect(localRay.position,rot(localRay.orientation,{0,0,-1}),u,v,t,.2f)
+                    ?Manipulation::length(origin+direction*t):orbit.distance;
             }
-            points[i]=rays[i].point(rot(fromWorld,ray.position),dir);
+            V hit=head+Orbit::hit(origin,direction,orbit.radii[i]);
+            points[i]=rot(fromWorld,hit);
         }
         V pos=rot(fromWorld,plane.position);
         drag.move(mask,points,edge,pos,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
-        V head=(tr.eye[0].pose.position+tr.eye[1].pose.position)*.5f;
-        V eye=rot(fromWorld,head);
-        pos.z=std::clamp(pos.z,eye.z-(desktop?3.8f:3.5f),eye.z-(desktop?.48f:.44f));
-        V center=rot(grabAxes,pos);
-        // Keep the grab point under the pointer as the panel turns.
+        if(drag.edge)return true;
+        if(begin)orbit.arm=reach;
+        float axis=fabsf(tr.hand[0].y)>fabsf(tr.hand[1].y)?tr.hand[0].y:tr.hand[1].y;
+        float lower=desktop?.48f:.44f;
+        float distance=orbit.update(reach,axis,interval,lower,desktop?3.8f:4.5f);
+        if(mask==3){
+            origin={};
+            V mid=rot(grabAxes,(points[0]+points[1])*.5f)-head;
+            direction=gestures::normalized(mid);
+        }
         Q& yaw=desktop?desktopYaw:panelYaw;
         int roll=!desktop&&overlay?menuRoll:0;
-        V axis=(drag.reference-drag.pivot)*(width/drag.width);
-        V held=center+rot(grabAxes,axis);
-        if(!drag.edge){
-            for(int step=0;step<3;++step){
-                yaw=towardUser(center,head,yaw);
-                center=held-rot(correctedYaw(yaw,roll),axis);
-            }
-        }
+        V axisPoint=(drag.reference-drag.pivot)*(width/drag.width);
+        V local=rot(correctedYaw(zeroPose.orientation,roll),axisPoint);
+        V center=head+Orbit::center(origin,direction,local,distance,lower);
+        yaw=towardUser(center,head,yaw);
         plane.orientation=correctedYaw(yaw,roll);
         plane.position=center;
         return true;
@@ -406,6 +415,9 @@ struct App{
         float width=s.w;
         bool moving=!editing&&toolbarOwner<0&&manipulate(tr,plane,s,width,true);
         if(moving){
+            // Rebase the sliders on the new heading. Clamping in the old
+            // heading would keep the screen on the original front wall.
+            if(!drag.edge)anchor={desktopYaw,head.position};
             pos=mul(inv(anchor),plane).position;
             owner=toolbarOwner=-1;
             pos.x=std::clamp(pos.x,-1.3f,1.3f);
@@ -551,7 +563,8 @@ struct App{
             menuRoll=((prefs>>8)&255)-12;
             bool interior=!playing&&room<2;
             travel=interior&&(prefs&4)&&focus&&!overlay;
-            bool canWalk=travel&&!drag.mask&&!optical.shown[0]&&(!workspace||
+            interval=walk.last&&end.displayTime>walk.last?float(end.displayTime-walk.last)*1e-9f:0;
+            bool canWalk=travel&&!drag.mask&&t.hand[0].squeeze<.32f&&t.hand[1].squeeze<.32f&&!optical.shown[0]&&(!workspace||
                 (owner<0&&toolbarOwner<0&&!settingsVisible));
             V delta=walk.step(roomAnchor(t.eye),t.hand[0].x,t.hand[0].y,end.displayTime,interior,canWalk);
             // Subtract the same translation from all stationary local surfaces.

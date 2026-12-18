@@ -39,7 +39,7 @@ struct RoomMotion {
         if(r<.18f)armed=true;
         if(!armed||r<.18f){speed={};return {};}
         float amount=std::clamp((r-.18f)/.82f,0.f,1.f);
-        V desired=rot(head.orientation,{x/r,0,-y/r})*(1.15f*amount);
+        V desired=rot(head.orientation,{x/r,0,-y/r})*(1.70f*amount);
         speed=speed+(desired-speed)*(1-expf(-dt*13));
         V current=head.position+offset;
         V delta=limit(current,current+speed*dt)-current;

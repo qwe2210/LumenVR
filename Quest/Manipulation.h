@@ -25,13 +25,45 @@ inline Pose settingsAnchor(Pose origin){
     return mul(origin,offset);
 }
 
-struct GrabRay {
-    float depth=0;
-    void start(V direction,float distance){depth=-direction.z*distance;}
-    V point(V origin,V direction) const {
-        // Preserve the grab depth as the wrist rotates. Translating the
-        // controller forward or back then moves the surface one-to-one.
-        return origin+direction*(depth/std::max(.23f,-direction.z));
+// An orbit is defined about the user's eyes, never the original panel
+// plane. A 90 degree turn therefore has exactly the same reach as 0 degrees.
+struct Orbit {
+    float distance=0,arm=0,radii[2]{};
+    static V hit(V o,V d,float r){
+        float b=dot(o,d),disc=b*b+r*r-dot(o,o);
+        float t=-b+sqrtf(std::max(0.f,disc));
+        // When holding the controller beyond a very close window, continue
+        // following its direction instead of flipping behind the controller.
+        if(t<=0||disc<0)return d*r;
+        return o+d*t;
+    }
+    static float scroll(float axis){
+        if(!std::isfinite(axis)||fabsf(axis)<.20f)return 0;
+        float value=std::min(1.f,(fabsf(axis)-.20f)/.8f);
+        return copysignf(1.75f*value*(.55f+.45f*value),axis);
+    }
+    float update(float reach,float axis,float dt,float minimum,float maximum){
+        float increment=std::clamp(reach-arm,-.06f,.06f);
+        arm=reach;
+        distance=std::clamp(distance+increment+scroll(axis)*std::clamp(dt,0.f,.034f),minimum,maximum);
+        return distance;
+    }
+    // Return the center relative to the viewer. Keep the contact point
+    // under the ray even for a grab far from the center of the window.
+    static V center(V origin,V dir,V local,float radius,float minRange){
+        V shifted=origin-V{0,local.y,0};
+        float depth=radius,y=0;
+        V p{};
+        for(int i=0;i<4;i++){
+            float r=sqrtf(std::max(.001f,radius*radius+local.x*local.x+
+                                         local.z*(local.z-2*depth)));
+            p=hit(shifted,dir,r);
+            float maxY=sqrtf(std::max(0.f,radius*radius-minRange*minRange));
+            y=std::clamp(p.y,-maxY,maxY);
+            depth=sqrtf(std::max(0.f,radius*radius-y*y));
+        }
+        float yaw=atan2f(-p.x,-p.z)-atan2f(-local.x,depth-local.z);
+        return {-depth*sinf(yaw),y,-depth*cosf(yaw)};
     }
 };
 
