@@ -2,11 +2,13 @@
 
 # Lumen VR
 
-[English](README.md) · **简体中文**　 | 　[下载安装](https://github.com/qwe2210/LumenVR/releases/tag/v1.6.0) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/qwe2210/LumenVR/issues)
+[English](README.md) · **简体中文**　 | 　[v1.8.0 发行说明](https://github.com/qwe2210/LumenVR/releases/tag/v1.8.0) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/qwe2210/LumenVR/issues)
 
 在 Mac 上运行兼容的 **macOS VR 应用**，把双眼画面和声音串流到 Meta Quest 3。连接后，头显会在本地绘制一个虚拟房间。你可以从房间启动 Mac 允许的应用，或在虚拟屏幕上使用 Mac 桌面。Lumen 保留系统原有的 VR 运行时和显示设置。
 
-**1.8 预览版**　请使用同一份 1.8 源码构建两端。顶部下载链接仍指向 1.6 正式版，该版本没有远程桌面及英文界面。在 Mac 端「串流设置 → Language」中选择语言，头显端在配对页或房间底部的「设置」中切换。两端独立保存。
+**v1.8.0**　[Mac 主机端（DMG）](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-macOS-v1.8.0.dmg) · [Quest 客户端（APK）](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-Quest-v1.8.0.apk) · [SHA-256 校验文件](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/SHA256SUMS.txt)
+
+请配套安装 1.8.0 的两端。在 Mac 的「串流设置」中选择语言，在头显的配对页或房间底部的「设置」中切换。两端独立保存。
 
 **关于项目的制作**　Lumen VR 主要由 AI 编写。OpenAI Codex 完成了大部分自有代码、测试和文档。**qwe2210** 提出需求、决定功能方向，并在 Mac 和 Quest 3 上亲自体验和测试。多轮修改来自这些实测反馈。
 
@@ -22,7 +24,7 @@
 
 ## 兼容性与系统要求
 
-| 项目 | 1.8 预览版支持范围 |
+| 项目 | v1.8.0 支持范围 |
 |---|---|
 | Mac | macOS 14 以上、支持 Metal 和硬件视频编码。捕获外部游戏声音需要 macOS 14.2 以上及录音权限。 |
 | 头显 | 已实测 Quest 3。清单声明支持 Quest 3S，并提供对应分辨率，尚未在 3S 实机验证。侧载 APK 需要开发者模式及 USB 调试。 |
@@ -35,21 +37,28 @@
 
 三条图形路径都由 Metal 完成按层序合成。暂不支持图层间逐像素深度遮挡、跨进程面板、SteamVR 仪表板和完整手指骨骼。
 
-**实测范围**　1.6 的本机校验覆盖两种架构，共 47 组图形组合。发布前用 Quest 3 通过 USB 佩戴测试，在两段各约十秒的窗口内，OpenVR 和 OpenXR 分别取用 688 帧和 672 帧新画面，每帧均匹配到姿态。校验板数据不能代表具体游戏性能，详见[测试记录](Tests/兼容性实测.md)。
+**1.8 实测范围**　开发者用 Quest 3 通过 USB 实测了房间移动、系统透视、窗口拖动与缩放、游戏菜单和仅查看桌面。自动测试覆盖手柄和手势射线、中英文界面、桌面输入边界与断线恢复。2.4 GHz 直连曾出现周期性卡顿。头显实测使用独立标识的测试包，正式安装包使用原有应用标识。
+
+**早期测试**　1.6 的本机校验覆盖两种架构，共 47 组图形组合。1.6 发布前用 Quest 3 通过 USB 佩戴测试，在两段各约十秒的窗口内，OpenVR 和 OpenXR 分别取用 688 帧和 672 帧新画面，每帧均匹配到姿态。校验板数据不能代表具体游戏性能，详见[测试记录](Tests/兼容性实测.md)。
 
 ## 安装
 
-1. 按下文的说明构建同一版本的两端，打开构建目录。
-2. 打开构建目录中的 Lumen.app。Mac 版使用 **ad hoc 本地签名，未经 Apple 公证**。遇到系统拦截，请核对来源和校验值后参阅 [Apple 针对单个应用的打开说明](https://support.apple.com/zh-cn/102445)，保留系统安全保护。
-3. 安装 [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)。Mac 端会在 `~/Library/Android/sdk/platform-tools`、Homebrew 的常用 bin 目录及 Genymotion 应用包中查找 `adb`。在终端运行下面的命令前，先将对应目录加入 PATH。
-4. 用数据线接一台 Quest，解锁后允许 USB 调试。在构建目录执行以下命令。
+1. 将 [Lumen-macOS-v1.8.0.dmg](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-macOS-v1.8.0.dmg)、[Lumen-Quest-v1.8.0.apk](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-Quest-v1.8.0.apk) 和 [SHA256SUMS.txt](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/SHA256SUMS.txt) 下载到同一目录，在该目录执行以下命令，确认两个文件均显示 `OK`。
 
-```sh
-adb devices
-adb -d install -r Lumen-Quest.apk
-```
+   ```sh
+   shasum -a 256 -c SHA256SUMS.txt
+   ```
 
-头显状态应为 `device`。包名为 `studio.lumen.bridge`，版本码为 22。自行签名的构建无法与正式包互相覆盖。Mac 应用标识为 `studio.lumen.host`。
+2. 升级前先退出旧主机。双击 DMG，把 **Lumen** 拖到「应用程序」，推出磁盘映像，再从「应用程序」启动。Mac 版使用 **ad hoc 本地签名，未经 Apple 公证**。遇到系统拦截，请核对来源和校验值后参阅 [Apple 针对单个应用的打开说明](https://support.apple.com/zh-cn/102445)，保留系统安全保护。升级后如使用桌面共享，系统可能要求重新授予录屏或辅助功能权限。
+3. 安装 [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)。Mac 端会在 `~/Library/Android/sdk/platform-tools`、Homebrew 常用 bin 目录及 Genymotion 应用包中查找 `adb`。运行下面的命令前，先将对应目录加入 PATH。
+4. 用数据线接一台 Quest，解锁后允许 USB 调试。在下载目录执行第一行，确认设备状态为 `device` 后再执行第二行安装或升级。
+
+   ```sh
+   adb devices
+   adb -d install -r Lumen-Quest-v1.8.0.apk
+   ```
+
+Mac 应用标识为 `studio.lumen.host`，头显包名为 `studio.lumen.bridge`，版本码为 23。官方 v1.6.0 APK 可以直接覆盖升级。使用不同签名的自建包无法覆盖安装。独立预览版的设置和应用库与正式版分开保存。
 
 ## 连接
 
@@ -115,7 +124,7 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"
 ./build-quest.sh
 ```
 
-产物为 `build/Lumen.app` 与 `build/Lumen-Quest.apk`。重新构建 Mac 应用时请使用空输出目录。脚本不会安装应用。Quest 默认在 `~/.local/share/lumenvr-dev` 创建独立的开发签名，请妥善保留并保密，以便后续本地升级。外部密钥的用法见[依赖与签名说明](DEPENDENCIES.md)。
+产物为 `build/Lumen.app` 与 `build/Lumen-Quest.apk`。可运行 `./build-dmg.sh` 将已签名的 Mac 应用打包为未压缩的只读 DMG。重新构建 Mac 应用时请使用空输出目录。脚本不会安装应用。Quest 默认在 `~/.local/share/lumenvr-dev` 创建独立的开发签名，请妥善保留并保密，以便后续本地升级。外部密钥的用法见[依赖与签名说明](DEPENDENCIES.md)。
 
 项目已包含房间模型和背景资源，常规构建无需安装 Blender。若要重新生成，请从项目根目录依次运行 `swift Artwork/Wallpaper.swift` → `swift Artwork/Horizon.swift` → `blender -b --factory-startup --python-exit-code 1 --python Artwork/Rooms.py` (Blender 4.5)。
 

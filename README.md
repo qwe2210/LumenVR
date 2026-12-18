@@ -2,11 +2,13 @@
 
 # Lumen VR
 
-**English** · [Simplified Chinese](README.zh-CN.md)　 | 　[Stable downloads (1.6)](https://github.com/qwe2210/LumenVR/releases/tag/v1.6.0) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/qwe2210/LumenVR/issues)
+**English** · [Simplified Chinese](README.zh-CN.md)　 | 　[Release v1.8.0](https://github.com/qwe2210/LumenVR/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/qwe2210/LumenVR/issues)
 
 Run a compatible **macOS VR application** on a Mac and stream its stereo view and audio to Meta Quest 3. Start in a room rendered on the headset. Launch an approved VR app or bring your Mac desktop into the room. Lumen leaves the system VR runtime and Mac display settings untouched.
 
-**Version 1.8 preview** · Build both apps from this revision for the features below. The linked 1.6 release predates desktop streaming and English menus. Select **Settings → Language → English** on Mac. Choose **English** on the pairing screen or in **Settings** on the room dock. Each device remembers its own choice.
+**v1.8.0**　[Mac app (DMG)](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-macOS-v1.8.0.dmg) · [Quest client (APK)](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-Quest-v1.8.0.apk) · [SHA-256 checksums](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/SHA256SUMS.txt)
+
+Install both 1.8.0 apps together. Select **Settings → Language → English** on Mac. Choose **English** on the pairing screen or in **Settings** on the room dock. Each device remembers its own choice.
 
 **How Lumen VR was built.** OpenAI Codex wrote most of the project's original code, tests and documentation. **qwe2210** defined the requirements, made product decisions and tested the experience on a Mac and Quest 3. Feedback from those hands-on sessions guided subsequent revisions.
 
@@ -22,7 +24,7 @@ Run a compatible **macOS VR application** on a Mac and stream its stereo view an
 
 ## Compatibility
 
-| Component | Support in the 1.8 preview |
+| Component | Support in v1.8.0 |
 |---|---|
 | Mac | macOS 14+, Metal-capable GPU and hardware video encoding. Process audio capture requires macOS 14.2+ and permission. |
 | Headset | Quest 3 tested. Quest 3S is declared in the manifest and has a resolution preset, without hardware verification. Developer mode and USB debugging are needed to sideload the APK. |
@@ -35,21 +37,28 @@ Run a compatible **macOS VR application** on a Mac and stream its stereo view an
 
 All three render paths use Metal for composition. Layers are blended in order. Inter-layer depth occlusion, cross-process overlays, the SteamVR dashboard and full skeletal input are outside this release.
 
-**Test evidence.** The 1.6 calibration suite passed 47 local graphics cases across two CPU architectures. During pre-release USB tests on Quest 3, the headset consumed 688 OpenVR and 672 OpenXR video frames in separate windows of about ten seconds, with matching poses for every consumed frame. These measurements cover calibration scenes only. See the [test record in Chinese](Tests/%E5%85%BC%E5%AE%B9%E6%80%A7%E5%AE%9E%E6%B5%8B.md) for conditions and limitations.
+**What we tested in 1.8.** On a Quest 3 over USB, the developer tested room navigation, passthrough, window movement and scaling, the in-game menu and a view-only Mac desktop. Automated checks also cover controller and hand rays, the two interface languages, desktop input limits and network recovery. Periodic stalls on 2.4 GHz Wi-Fi Direct remain a known issue. The release packages use the standard app identifiers. Headset sessions used separate test identifiers.
+
+**Earlier measurements.** The 1.6 calibration suite passed 47 local graphics cases across two CPU architectures. During the 1.6 USB tests on Quest 3, the headset consumed 688 OpenVR and 672 OpenXR video frames in separate windows of about ten seconds, with matching poses for every consumed frame. These measurements cover calibration scenes only. See the [test record in Chinese](Tests/%E5%85%BC%E5%AE%B9%E6%80%A7%E5%AE%9E%E6%B5%8B.md) for conditions and limitations.
 
 ## Install
 
-1. [Build this revision](#build-from-a-clean-clone) and open the resulting build folder.
-2. Open `Lumen.app` from that folder. This build is **ad hoc signed and not notarized by Apple**. If blocked, verify the source and checksums, then follow [Apple’s per-app instructions](https://support.apple.com/en-us/102445). Keep system security enabled.
+1. Download [Lumen-macOS-v1.8.0.dmg](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-macOS-v1.8.0.dmg), [Lumen-Quest-v1.8.0.apk](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/Lumen-Quest-v1.8.0.apk) and [SHA256SUMS.txt](https://github.com/qwe2210/LumenVR/releases/download/v1.8.0/SHA256SUMS.txt) into the same folder. Run the following in that folder and check that both files report `OK`.
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS.txt
+   ```
+
+2. Quit the old host before upgrading. Open the DMG and drag **Lumen** into **Applications**. Eject the disk image, then launch Lumen from Applications. The Mac app is **ad hoc signed and not notarized by Apple**. If blocked, check the source and hashes first, then follow [Apple’s per-app instructions](https://support.apple.com/en-us/102445). Keep system security enabled. macOS may ask you to grant screen recording or Accessibility access again if you use desktop sharing.
 3. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools). For USB, the Mac app looks for `adb` in `~/Library/Android/sdk/platform-tools`, Homebrew's standard bin directories and the Genymotion app bundle. Add the chosen directory to your shell's PATH for the following commands.
-4. Connect one Quest with a data cable. Unlock it and allow USB debugging. Run the following in the build folder.
+4. Connect one Quest with a data cable. Unlock it and allow USB debugging. In the download folder, confirm that the headset appears as `device`, then install or update the client.
 
-```sh
-adb devices
-adb -d install -r Lumen-Quest.apk
-```
+   ```sh
+   adb devices
+   adb -d install -r Lumen-Quest-v1.8.0.apk
+   ```
 
-The headset should appear as `device`. The package is `studio.lumen.bridge`, version code 22. Separately signed builds cannot replace it in place. The Mac identifier is `studio.lumen.host`.
+The Mac identifier is `studio.lumen.host`. The headset package is `studio.lumen.bridge`, version code 23. The official v1.6.0 APK can be updated in place. Separately signed builds cannot replace it in place. A separate preview installation has its own settings and library.
 
 ## Connect and launch
 
@@ -115,7 +124,7 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"
 ./build-quest.sh
 ```
 
-The products are `build/Lumen.app` and `build/Lumen-Quest.apk`. Use an empty output directory for a fresh Mac build. The scripts do not install either app. The Quest script creates a local development signing identity in `~/.local/share/lumenvr-dev`. Keep it private and retain it for future local updates. See [signing and dependency details](DEPENDENCIES.md) for external keys.
+The products are `build/Lumen.app` and `build/Lumen-Quest.apk`. To package the signed Mac app as an uncompressed read-only disk image, run `./build-dmg.sh`. Use an empty output directory for a fresh Mac build. The scripts do not install either app. The Quest script creates a local development signing identity in `~/.local/share/lumenvr-dev`. Keep it private and retain it for future local updates. See [signing and dependency details](DEPENDENCIES.md) for external keys.
 
 The app builds use the included room meshes and backdrops. To regenerate them optionally from the project root, run `swift Artwork/Wallpaper.swift` → `swift Artwork/Horizon.swift` → `blender -b --factory-startup --python-exit-code 1 --python Artwork/Rooms.py` (Blender 4.5).
 
