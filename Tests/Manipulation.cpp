@@ -94,6 +94,23 @@ int main(){
     points[0]={-.1f,0,0};points[1]={.3f,0,0};assert(move(3));
     points[0]={-.3f,0,0};points[1]={.5f,0,0};assert(move(3));
     assert(fabsf(w-2)<.00001f&&fabsf(pos.x+.1f)<.00001f);
+    RoomStick stick;
+    assert(stick.read(1,0,true)==0); // Already held at session start.
+    stick.read(0,0,true);
+    assert(stick.read(.8f,.2f,true)==-1&&stick.distanceAxis()==0);
+    for(int k=0;k<90;k++)assert(stick.read(1,0,true)==0);
+    assert(stick.read(0,-1,true)==0&&stick.wheel()==0);
+    stick.read(0,0,true);
+    assert(stick.read(-1,0,true)==1);
+    stick.read(0,0,true);
+    assert(stick.read(1,0,false)==0&&stick.read(1,0,true)==0);
+    stick.read(0,0,true);
+    assert(stick.read(.7f,.7f,true)==0&&stick.wheel()==0);
+    assert(stick.read(.15f,.93f,true)==0&&stick.distanceAxis()==.93f);
+    assert(stick.read(.9f,.3f,true)==0&&stick.wheel()==0); // Release while pushing.
+    stick.read(0,0,true);
+    assert(stick.read(0,-.8f,false)==0&&stick.wheel()==-.8f);
+    puts("Right stick snap, neutral rearm and distance/scroll isolation passed");
     RoomMotion motion;
     XrTime tm=1000000000;
     auto step=[&](float x,float y,bool on=true,bool visible=true){
@@ -108,6 +125,45 @@ int main(){
     assert(fabsf(motion.offset.z+3.87f)<.0001f);
     assert(step(1,0,false).x==0&&step(1,0).x==0);
     step(0,0,false,false);assert(dot(motion.offset,motion.offset)==0);
+    Pose head={zeroPose.orientation,{.51f,1.61f,-.27f}};
+    Pose panel={RoomMotion::yaw(1),{-.32f,1.41f,-1.62f}};
+    Q heading=panel.orientation;
+    auto close=[](V a,V b){assert(Manipulation::length(a-b)<.0001f);};
+    auto front=[](Q q){return rot(q,{0,0,-1});};
+    auto checkPin=[&](Pose world){
+        Pose pinned=mul(motion.pose(),panel);
+        close(world.position,pinned.position);
+        close(front(world.orientation),front(pinned.orientation));
+        close(front(heading),front(panel.orientation));
+    };
+    Pose start=panel;
+    V pivot=head.position;
+    for(int i=0;i<12;i++){
+        motion.step(head,0,0,tm+=14000000,true,true,-1);
+        motion.pin(panel,heading,false);
+        close(mul(motion.pose(),head).position,pivot);
+        if(i==0)close(front(motion.pose().orientation),{.5f,0,-.8660254f});
+        checkPin(start);
+    }
+    close(motion.offset,{});
+    // Carry the panel through a right turn while walking, then release on
+    // the same frame as the next turn. Only the released panel stays put.
+    for(int i=0;i<50;i++){
+        V d=motion.step(head,0,1,tm+=14000000,true,true,i==0?-1:0);
+        motion.pin(panel,heading,true);
+        close(panel.position,start.position);
+        close(front(heading),front(start.orientation));
+        assert(d.x>0&&d.z<0&&fabsf(d.x*1.7320508f+d.z)<.00001f);
+    }
+    Pose dropped=mul(motion.pose(),panel);
+    for(int i=0;i<80;i++){
+        motion.step(head,.5f,.5f,tm+=14000000,true,true,i%20==0?1:0);
+        motion.pin(panel,heading,false);
+        checkPin(dropped);
+    }
+    motion.step(head,0,0,tm+=14000000,false,false);
+    close(motion.offset,{});close(front(motion.pose().orientation),{0,0,-1});
+    puts("Off-centre pivot, 360 degree return, carry while walking and turning, release and room reset passed");
     assert(RoomMotion::limit({-1.6f,0,-.1f},{-1.7f,0,-.1f}).x> -1.64f);
     for(float x:{-.7f,0.f,.85f}){
         V center={x,0,-1.7f},user={.14f,0,.2f};

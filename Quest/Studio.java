@@ -242,7 +242,7 @@ final class Studio {
                 room=n;prefs.edit().putInt("room",n).apply();
             });
         }
-        option(366,"左摇杆移动（山居与公寓）",walking,()->{walking=!walking;prefs.edit().putBoolean("walking",walking).apply();});
+        option(366,"左摇杆移动 · 右摇杆转向",walking,()->{walking=!walking;prefs.edit().putBoolean("walking",walking).apply();});
         option(469,"界面提示音",sounds,()->{sounds=!sounds;prefs.edit().putBoolean("uiSound",sounds).apply();});
         option(572,"手柄震动",ui.menu.vibration,ui::vibration);
         ui.label("语言",192,757,34,ui.ink,true);

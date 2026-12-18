@@ -7,7 +7,7 @@ final class Language {
     static String t(String text){
         if(!english)return text;
         switch(text){
-            case "左摇杆移动（山居与公寓）":return "Left stick movement in lodge and loft";
+            case "左摇杆移动 · 右摇杆转向":return "Left stick to move · Right stick to turn";
             case "菜单倾角":return "Menu tilt";
             case "抬高左侧":return "Lift left";
             case "抬高右侧":return "Lift right";

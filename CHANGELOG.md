@@ -6,9 +6,9 @@
 
 - Give the Mac window and Quest room matching desktop cards, quick launch and favorites. Add custom cover thumbnails, a Mac menu bar control and a recent FPS graph.
 - Add Blender interiors with baked light, a minimal background and optional compositor passthrough. Add panel dragging, two-hand scaling, direct touch, focus feedback and desktop sliders on a fading toolbar.
-- Add left-stick travel in the two interiors. Dragged windows orbit the viewer. Push or pull the stick while gripping to change distance. Desktop settings have a fixed position and menu tilt is adjustable in half-degree steps.
+- Walk with the left stick and turn in 30° steps with the right stick in either interior, even while holding a window. Push or pull the right stick to adjust distance. The Mac library now uses compact rows. Desktop settings have a fixed position and menu tilt is adjustable in half-degree steps.
 - Simplify the in-game menu. Keep elapsed time and FPS visible, move diagnostics into settings and confirm before ending a game. Show connection stages and recovery time. Hide direct network passwords until explicitly revealed.
-- 统一两端首页、桌面入口、常用应用、收藏和自定义封面。Mac 新增菜单栏控制和帧率曲线。Quest 新增两套烘焙光照房间、极简背景和系统透视，支持面板拖动、双手缩放、近距离触摸、焦点反馈和自动淡出的桌面工具栏。两间室内环境支持左摇杆移动，抓取时可环绕拖动，推拉摇杆可调距离，桌面调整面板固定，游戏菜单可单独调平。精简游戏菜单，保留退出确认，增加连接阶段与恢复倒计时，默认隐藏直连密码。
+- 统一两端首页、桌面入口、常用应用、收藏和自定义封面。Mac 新增菜单栏控制和帧率曲线。Quest 新增两套烘焙光照房间、极简背景和系统透视，支持面板拖动、双手缩放、近距离触摸、焦点反馈和自动淡出的桌面工具栏。两间室内环境支持抓住窗口同时用左摇杆移动，右摇杆左右拨动每次转向 30°，上下推拉调节距离。Mac 应用库采用紧凑列表。桌面调整面板固定，游戏菜单可单独调平。精简游戏菜单，保留退出确认，增加连接阶段与恢复倒计时，默认隐藏直连密码。
 
 ## 1.7 preview · Unreleased
 

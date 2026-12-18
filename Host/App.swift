@@ -468,34 +468,39 @@ struct Desk:View {
             Text(live ? L("请先停止主机再修改应用列表。"):L("支持 Mac OpenXR 和 OpenVR（实验性）。Intel 游戏需要 Rosetta 或 Intel Mac。")).foregroundStyle(Color.mist)
             ScrollView{
                 if model.games.isEmpty{Text(L("尚未添加应用")).foregroundStyle(Color.mist).padding(40)}
-                ForEach(model.sortedGames,id:\.self){url in
-                    HStack(spacing:16){
-                        let root=model.bundle(url)
-                        // NSMenu uses the original image's point size. Keep the
-                        // thumbnail in the row, independent of the menu label.
-                        Button{model.chooseCover(url)}label:{
-                            Image(nsImage:model.art(url)).resizable().scaledToFit()
-                                .frame(width:52,height:52).clipShape(RoundedRectangle(cornerRadius:12))
-                        }.buttonStyle(.plain).disabled(live).help(L("更换封面…"))
-                        .contextMenu{
-                            Button(L("更换封面…")){model.chooseCover(url)}.disabled(live)
-                            Button(L("恢复应用图标")){model.clearCover(url)}.disabled(live)
-                        }
-                        Button{model.favorite(url)}label:{
-                            Image(systemName:model.favorites.contains(Covers.id(url)) ? "star.fill":"star")
-                                .foregroundStyle(model.favorites.contains(Covers.id(url)) ? Color.sea:Color.mist)
-                        }.buttonStyle(.plain).disabled(live).help(L("收藏"))
-                        VStack(alignment:.leading,spacing:5){
-                            Text(root.deletingPathExtension().lastPathComponent).font(.headline)
-                            Text(root.pathExtension=="app" ? "macOS" : L("可执行文件")).foregroundStyle(Color.mist).help(root.path)
-                        }
-                        Spacer()
-                        TitleOptions(url).disabled(live)
-                        Button(L("开始串流")){if let i=model.games.firstIndex(of:url){model.hub?.command(String(i))}}.disabled(!model.online || !model.current.isEmpty)
-                        Button{model.clearCover(url);model.favorites.remove(Covers.id(url));model.games.removeAll{$0==url}}label:{Image(systemName:"minus.circle")}.disabled(live).help(L("从应用库移除"))
-                    }.panel()
-                }
-            }.frame(height:336)
+                LazyVStack(spacing:4){
+                    ForEach(model.sortedGames,id:\.self){url in
+                        HStack(spacing:10){
+                            let root=model.bundle(url)
+                            // NSMenu uses the original image's point size. Keep the
+                            // thumbnail in the row, independent of the menu label.
+                            Button{model.chooseCover(url)}label:{
+                                Image(nsImage:model.art(url)).resizable().scaledToFit()
+                                    .frame(width:34,height:34).clipShape(RoundedRectangle(cornerRadius:8))
+                            }.buttonStyle(.plain).disabled(live).help(L("更换封面…"))
+                            .contextMenu{
+                                Button(L("更换封面…")){model.chooseCover(url)}.disabled(live)
+                                Button(L("恢复应用图标")){model.clearCover(url)}.disabled(live)
+                            }
+                            Button{model.favorite(url)}label:{
+                                Image(systemName:model.favorites.contains(Covers.id(url)) ? "star.fill":"star")
+                                    .foregroundStyle(model.favorites.contains(Covers.id(url)) ? Color.sea:Color.mist)
+                                    .frame(width:22,height:28).contentShape(Rectangle())
+                            }.buttonStyle(.plain).disabled(live).help(L("收藏"))
+                            VStack(alignment:.leading,spacing:1){
+                                Text(root.deletingPathExtension().lastPathComponent).font(.system(size:14,weight:.medium))
+                                    .lineLimit(1).truncationMode(.middle).help(root.path)
+                                Text(root.pathExtension=="app" ? "macOS" : L("可执行文件")).font(.caption).foregroundStyle(Color.mist).lineLimit(1)
+                            }
+                            Spacer()
+                            TitleOptions(url).disabled(live)
+                            Button(L("开始串流")){if let i=model.games.firstIndex(of:url){model.hub?.command(String(i))}}.disabled(!model.online || !model.current.isEmpty)
+                            Button{model.clearCover(url);model.favorites.remove(Covers.id(url));model.games.removeAll{$0==url}}label:{Image(systemName:"minus.circle")}.disabled(live).help(L("从应用库移除"))
+                        }.padding(.horizontal,12).frame(height:44)
+                            .background(Color.white.opacity(0.048),in:RoundedRectangle(cornerRadius:10))
+                    }
+                }.padding(.trailing,6)
+            }.frame(maxHeight:.infinity)
             Text(L("点击应用右侧的运行时菜单，单独设置分辨率、刷新率、码率和光追。")).foregroundStyle(Color.mist)
         }
     }

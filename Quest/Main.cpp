@@ -221,6 +221,7 @@ struct App{
     }
     Manipulation drag;
     RoomMotion walk;
+    RoomStick rightStick;
     Q panelYaw{0,0,0,1},desktopYaw{0,0,0,1},grabAxes{0,0,0,1};
     int menuRoll=0;
     bool travel=false;
@@ -283,7 +284,8 @@ struct App{
         drag.move(mask,points,edge,pos,width,desktop?.68f:.62f,desktop?3.6f:2.65f);
         if(drag.edge)return true;
         if(begin)orbit.arm=reach;
-        float axis=fabsf(tr.hand[0].y)>fabsf(tr.hand[1].y)?tr.hand[0].y:tr.hand[1].y;
+        float axis=rightStick.distanceAxis();
+        if(!travel&&fabsf(tr.hand[0].y)>fabsf(axis))axis=tr.hand[0].y;
         float lower=desktop?.48f:.44f;
         float distance=orbit.update(reach,axis,interval,lower,desktop?3.8f:4.5f);
         if(mask==3){
@@ -352,6 +354,7 @@ struct App{
         auto point=[&](V a){return panel.position+rot(panel.orientation,a);};
         panel.orientation=correctedYaw(panelYaw,overlay?menuRoll:0);
         bool moving=manipulate(tr,panel,{panelWidth,panelWidth*.625f,0},panelWidth,false);
+        walk.pin(panel,panelYaw,moving);
         float w=panelWidth*.5f,h=w*.625f;
         Vertex a={point({-w,h,0}),{0,0,-1}},b={point({w,h,0}),{1,0,-1}},c={point({w,-h,0}),{1,1,-1}},d={point({-w,-h,0}),{0,1,-1}};
         hud.data.insert(hud.data.end(),{a,b,c,a,c,d});
@@ -414,6 +417,8 @@ struct App{
         Pose plane=place();
         float width=s.w;
         bool moving=!editing&&toolbarOwner<0&&manipulate(tr,plane,s,width,true);
+        walk.pin(anchor,desktopYaw,moving);
+        if(!moving)plane=place();
         if(moving){
             // Rebase the sliders on the new heading. Clamping in the old
             // heading would keep the screen on the original front wall.
@@ -483,7 +488,7 @@ struct App{
                 if(px<0||toolbarOwner==i||near){px=int(1440*u);py=int(info[22]*(v-start)/(end-start));toolbarDown=down;}
             }else if(!editing&&v<=1&&!tap&&toolbarOwner<0){
                 if(tapped)owner=i;
-                x=u;y=v;button=owner==i?1:0;wheel=travel&&!i?0:hand.y;
+                x=u;y=v;button=owner==i?1:0;wheel=i?rightStick.wheel():(travel?0:hand.y);
             }
         }
         auto bmp=env->CallObjectMethod(activity,desktopPanel,x,y,button,wheel,px,py,(jboolean)tap,(jboolean)toolbarDown);
@@ -564,14 +569,12 @@ struct App{
             bool interior=!playing&&room<2;
             travel=interior&&(prefs&4)&&focus&&!overlay;
             interval=walk.last&&end.displayTime>walk.last?float(end.displayTime-walk.last)*1e-9f:0;
-            bool canWalk=travel&&!drag.mask&&t.hand[0].squeeze<.32f&&t.hand[1].squeeze<.32f&&!optical.shown[0]&&(!workspace||
-                (owner<0&&toolbarOwner<0&&!settingsVisible));
-            V delta=walk.step(roomAnchor(t.eye),t.hand[0].x,t.hand[0].y,end.displayTime,interior,canWalk);
-            // Subtract the same translation from all stationary local surfaces.
-            panel.position=panel.position-delta;
-            anchor.position=anchor.position-delta;
-            drawer.position=drawer.position-delta;
-            painter.environment.travel=walk.offset;
+            bool canMove=travel&&(!workspace||(owner<0&&toolbarOwner<0&&!settingsVisible));
+            auto& right=t.hand[1];
+            int turn=rightStick.read(right.x,right.y,canMove&&!optical.shown[1]);
+            walk.step(roomAnchor(t.eye),t.hand[0].x,t.hand[0].y,end.displayTime,interior,
+                      canMove&&!optical.shown[0],turn);
+            painter.environment.roomFromTracking=walk.pose();
             real=reality.enable(session,!playing&&room==3&&focus);
             painter.environment.mode=room==3&&!real?2:room;
             painter.environment.lift=sample.space.flags&HasFloor?sample.space.floorY+1.58f:0;

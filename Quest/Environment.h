@@ -56,7 +56,7 @@ struct Environment {
     GLuint shaderId{},mesh[2]{},sky[2]{},globe{};
     int counts[2]{},nGlobe=0,mode=0;
     float lift=0;
-    V travel{};
+    Pose roomFromTracking=zeroPose;
     void init(JNIEnv* env,jobject activity,jclass cls){
         shaderId=program(R"(#version 300 es
 layout(location=0) in vec3 p;
@@ -146,7 +146,7 @@ void main(){
         int idx=mode==1?1:0;
         glUseProgram(shaderId);
         auto loc=[&](const char* n){return glGetUniformLocation(shaderId,n);};
-        auto p=eye.pose;p.position=p.position+travel;auto q=inv(p).orientation;
+        auto p=mul(roomFromTracking,eye.pose);auto q=inv(p).orientation;
         glUniform3f(loc("origin"),p.position.x,p.position.y,p.position.z);
         glUniform4f(loc("q"),q.x,q.y,q.z,q.w);
         glUniform4f(loc("f"),tanf(eye.fov.angleLeft),tanf(eye.fov.angleRight),tanf(eye.fov.angleDown),tanf(eye.fov.angleUp));
