@@ -4,8 +4,10 @@
 
 ## [v1.8.0](https://github.com/qwe2210/LumenVR/releases/tag/v1.8.0)
 
-- Distribute the Mac host in an uncompressed, read-only DMG with an Applications shortcut. Both apps use version 1.8.0, build 23. The 1.7 changes below are included in this release.
-- Mac 主机端改用未压缩的只读 DMG，可拖入「应用程序」安装。两端版本均为 1.8.0（23）。本次发布包含下方的 1.7 开发阶段更新。
+- Quest build 24 replaces build 23 in this release. Walk and turn in the lodge and loft before pairing and after a disconnect. The room movement switch still applies. Games, Minimal and Passthrough retain their existing behavior.
+- 本次发行中的 Quest 构建 24 替换构建 23。配对前及断开连接后均可在暮光山居和现代公寓移动、转向。仍可在房间设置关闭移动。游戏、极简环境和透视模式的行为不变。
+- Distribute the Mac host in an uncompressed, read-only DMG with an Applications shortcut. Both apps use version 1.8.0. The Mac host stays at build 23. The 1.7 changes below are included in this release.
+- Mac 主机端改用未压缩的只读 DMG，可拖入「应用程序」安装。两端版本均为 1.8.0，Mac 端保持构建 23。本次发布包含下方的 1.7 开发阶段更新。
 
 - Give the Mac window and Quest room matching desktop cards, quick launch and favorites. Add custom cover thumbnails, a Mac menu bar control and a recent FPS graph.
 - Add Blender interiors with baked light, a minimal background and optional compositor passthrough. Add panel dragging, two-hand scaling, direct touch, focus feedback and desktop sliders on a fading toolbar.

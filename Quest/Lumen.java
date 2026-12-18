@@ -577,7 +577,9 @@ public final class Lumen extends Activity {
         if(!available&&studio.room==3){
             studio.room=2;note="系统透视暂不可用";dirty=true;
         }
-        boolean travel=online&&!page.equals("launch")&&studio.walking;
+        // Locomotion belongs to the local room, including pairing and reconnect.
+        // Reserve the sticks for the game as soon as its launch begins.
+        boolean travel=studio.walking&&!page.equals("launch");
         return studio.room|(travel?4:0)|((menuRoll+12)<<8);
     }
     synchronized int feedback(){return studio.flags();}
