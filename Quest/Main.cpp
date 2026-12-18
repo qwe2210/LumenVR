@@ -240,7 +240,7 @@ struct App{
             Pose r=mul(inv(plane),hand.aim);V dir=rot(r.orientation,{0,0,-1});
             float u,v,t;
             bool hit=s.intersect(r.position,dir,u,v,t,.045f);
-            bool bar=hit&&s.onMoveBar(u,v);
+            bool bar=hit&&s.onMoveBar(u,v,desktop);
             bool body=hit&&v>=0&&v<=1;
             if(hand.squeeze<.32f)waitGrip[i]=false;
             bool grip=!waitGrip[i]&&!optical.shown[i]&&hand.squeeze>((drag.mask&(1<<i))?.32f:.56f);
@@ -372,7 +372,7 @@ struct App{
             float t=near?0:-r.position.z/dir.z;if(t<0||t>5)continue;
             V p=near?V{(u-.5f)*2*w,(.5f-v)*2*h,0}:r.position+dir*t;p.z=.012;
             u=.5f+p.x/face.w;v=.5f-p.y/face.h;
-            overBar|=face.onMoveBar(u,v);
+            overBar|=face.onMoveBar(u,v,false);
             resizeHandles(hud,panel,face,u,v);
             V color=down?V{1,.74,.28}:V{.51,1,.85};
             V dx={.002f,0,0};
@@ -480,7 +480,7 @@ struct App{
             }
             if(v<-.075f||v>end)continue;
             if(!editing){
-                overBar|=s.onMoveBar(u,v);
+                overBar|=s.onMoveBar(u,v,true);
                 resizeHandles(hud,plane,s,u,v);
             }
             V p=s.at(u,v)+V{0,0,.008f};

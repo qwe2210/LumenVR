@@ -12,9 +12,13 @@ struct Screen {
     float barGap() const {return std::clamp(.022f*w,.024f,.062f)/h;}
     float barV() const {return 1+barGap();}
     float toolbarV() const {return 1+2*barGap();}
-    float barHalfWidth() const {return std::clamp(.08f*w,.078f,.22f)/w;}
-    bool onMoveBar(float u,float v) const {
-        return fabsf(u-.5f)<=barHalfWidth()+.025f&&fabsf(v-barV())<=.86f*barGap();
+    float barHalfWidth() const {return std::clamp(.096f*w,.085f,.26f)/w;}
+    // Catch imprecise rays beyond both rounded ends and below the bar.
+    // Keep the bar itself fixed and never consume picture or toolbar input.
+    float grabHalfWidth() const {return std::clamp(.165f*w,.152f,.48f)/w;}
+    bool onMoveBar(float u,float v,bool desktop) const {
+        float bottom=desktop?toolbarV():1+3.45f*barGap();
+        return v>1&&v<bottom&&fabsf(u-.5f)<=grabHalfWidth();
     }
     V at(float u,float v) const {
         float s=u-.5f,y=(.5f-v)*h;

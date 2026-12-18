@@ -21,17 +21,26 @@ int main(){
     for(float arc:{0.f,.32f,1.1f}){
         Screen s{width,width/aspect,arc};
         assert(s.barV()>1&&s.barV()<s.toolbarV());
-        assert(!s.onMoveBar(.5f,-.026f)&&!s.onMoveBar(.5f,.018f));
-        assert(!s.onMoveBar(.5f,1)&&!s.onMoveBar(.5f,s.toolbarV()));
-        assert(!s.onMoveBar(.5f,s.toolbarV()+704*aspect/1440));
-        assert(!s.onMoveBar(.5f+s.barHalfWidth()+.04f,s.barV()));
-        for(float x:{-.15f,.15f})for(float du:{-1.f,0.f,1.f})for(float dv:{-.8f,0.f,.8f}){
-            float u=.5f+du*s.barHalfWidth(),v=s.barV()+dv*s.barGap();
-            V eye{x,0,1.7f};
-            float a,b,t;
-            assert(s.intersect(eye,s.at(u,v)-eye,a,b,t));
-            assert(s.onMoveBar(a,b)&&b>1&&b<s.toolbarV());
-            targets++;
+        for(bool desktop:{false,true}){
+            assert(!s.onMoveBar(.5f,-.026f,desktop)&&!s.onMoveBar(.5f,.018f,desktop));
+            assert(!s.onMoveBar(.5f,1,desktop)&&!s.onMoveBar(.5f,.99f,desktop));
+            assert(s.grabHalfWidth()>s.barHalfWidth()+.05f);
+            assert(!s.onMoveBar(.5f+s.grabHalfWidth()+.001f,s.barV(),desktop));
+            assert(!s.onMoveBar(.5f,1+3.5f*s.barGap(),desktop));
+            assert(s.onMoveBar(.5f,1+3.4f*s.barGap(),desktop)==!desktop);
+            if(desktop){
+                assert(!s.onMoveBar(.5f,s.toolbarV(),true));
+                assert(!s.onMoveBar(.5f,s.toolbarV()+704*aspect/1440,true));
+            }
+            for(float x:{-.15f,.15f})for(float du:{-.99f,0.f,.99f})
+            for(float dv:{.03f,1.f,1.97f,desktop?1.5f:3.4f}){
+                float u=.5f+du*s.grabHalfWidth(),v=1+dv*s.barGap();
+                V eye{x,0,1.7f};
+                float a,b,t;
+                assert(s.intersect(eye,s.at(u,v)-eye,a,b,t));
+                assert(s.onMoveBar(a,b,desktop)&&b>1&&(!desktop||b<s.toolbarV()));
+                targets++;
+            }
         }
     }
     printf("Bottom handle rays isolated from window, toolbar and keyboard · %d cases\n",targets);

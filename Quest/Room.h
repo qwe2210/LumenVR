@@ -13,7 +13,7 @@ struct Mesh{
     void moveBar(Pose plane,Screen s,bool hover,bool moving){
         // Follow the same arc as the pointer. The dark edge preserves contrast
         // over passthrough, light walls and bright game scenes.
-        float radius=std::clamp(.0033f*s.w,.0045f,.0095f)*(moving?1.5f:hover?1.3f:1.f);
+        float radius=std::clamp(.0043f*s.w,.0055f,.011f)*(moving?1.5f:hover?1.35f:1.f);
         float half=s.barHalfWidth();
         auto pill=[&](float r,float z,V color){
             auto point=[&](float u,float dy){

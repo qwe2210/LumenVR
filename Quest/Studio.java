@@ -245,12 +245,21 @@ final class Studio {
         option(366,"左摇杆移动 · 右摇杆转向",walking,()->{walking=!walking;prefs.edit().putBoolean("walking",walking).apply();});
         option(469,"界面提示音",sounds,()->{sounds=!sounds;prefs.edit().putBoolean("uiSound",sounds).apply();});
         option(572,"手柄震动",ui.menu.vibration,ui::vibration);
-        ui.label("语言",192,757,34,ui.ink,true);
-        ui.btn(Language.english?"简体中文":"English",311,700,322,88,ghost,()->{
+        ui.box(188,675,1066,95,24,ghost);
+        ui.fitLabel(t("语言"),219,737,725,34,ui.ink);
+        ui.btn(Language.english?"简体中文":"English",984,685,238,75,0x24ffffff,()->{
             Language.english=!Language.english;prefs.edit().putBoolean("english",Language.english).apply();
         });
-        ui.btn("开源许可与版权",692,700,561,88,ghost,()->ui.legal.open(ui));
-        ui.label("Lumen VR    1.8",193,834,23,ui.muted,false);
+
+        // A quiet footer link with a padded target for controller and hand rays.
+        String legal=t("开源许可与版权");
+        p.setTextSize(25);p.setTypeface(Typeface.DEFAULT);
+        int x=1252-(int)Math.ceil(p.measureText(legal));
+        RectF link=new RectF(x-24,777,1276,849);
+        ui.label(legal,x,821,25,link.equals(hot)?ui.mint:ui.muted,false);
+        bind(link,()->ui.legal.open(ui));hover(link,18);
+        if(ui.note.isEmpty())ui.label("Lumen VR    1.8",190,821,24,ui.muted,false);
+        else ui.fitLabel(t(ui.note),190,821,x-256,25,0xffffce86);
     }
     void back(){ui.page=ui.online?"home":"pair";ui.note="";}
     void option(int y,String title,boolean selected,Runnable action){
@@ -301,7 +310,7 @@ final class Studio {
         }
     }
     void status(){
-        if(ui.note.isEmpty())return;
+        if(ui.note.isEmpty()||ui.page.equals("preferences"))return;
         if(!ui.online||ui.page.equals("settings")){
             ui.fitLabel(t(ui.note),76,870,1288,28,0xffffce86);return;
         }
