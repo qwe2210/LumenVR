@@ -1,5 +1,5 @@
 #pragma once
-#include "../Shared/Math.h"
+#include "Screen.h"
 #include <vector>
 #include <random>
 #include <GLES3/gl3.h>
@@ -10,6 +10,33 @@ struct Mesh{
     std::vector<Vertex> data;
     void tri(V a,V b,V c,V tint){data.insert(data.end(),{{a,tint},{b,tint},{c,tint}});}
     void quad(V a,V b,V c,V d,V tint){tri(a,b,c,tint);tri(c,d,a,tint);}
+    void moveBar(Pose plane,Screen s,bool hover,bool moving){
+        // Follow the same arc as the pointer. The dark edge preserves contrast
+        // over passthrough, light walls and bright game scenes.
+        float radius=std::clamp(.0033f*s.w,.0045f,.0095f)*(moving?1.5f:hover?1.3f:1.f);
+        float half=s.barHalfWidth();
+        auto pill=[&](float r,float z,V color){
+            auto point=[&](float u,float dy){
+                V p=s.at(u,s.barV()+dy/s.h);
+                return plane.position+rot(plane.orientation,p+V{0,0,z});
+            };
+            for(int i=0;i<12;i++){
+                float a=.5f-half+half*i/6,b=.5f-half+half*(i+1)/6;
+                quad(point(a,-r),point(b,-r),point(b,r),point(a,r),color);
+            }
+            for(int side:{-1,1}){
+                float u=.5f+side*half;
+                V center=point(u,0);
+                auto end=[&](int i){
+                    float a=(i-5)*.314159265f;
+                    return point(u+side*r*cosf(a)/s.w,r*sinf(a));
+                };
+                for(int i=0;i<10;i++)tri(center,end(i),end(i+1),color);
+            }
+        };
+        pill(radius*1.48f,0,{.065f,.10f,.15f});
+        pill(radius,.002f,moving?V{.38f,1,.83f}:hover?V{.80f,1,.96f}:V{.72f,.78f,.84f});
+    }
     void box(V p,V size,V color){
         V a=p-size*.5f,x={size.x,0,0},y={0,size.y,0},z={0,0,size.z},b=a+x+y+z;
         quad(a,a+x,a+x+y,a+y,color*.7f);quad(b,b-x,b-x-y,b-y,color*.85f);

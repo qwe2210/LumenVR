@@ -239,18 +239,19 @@ struct App{
             Hand& hand=tr.hand[i];if(!(hand.buttons&8))continue;
             Pose r=mul(inv(plane),hand.aim);V dir=rot(r.orientation,{0,0,-1});
             float u,v,t;
-            bool hit=s.intersect(r.position,dir,u,v,t,.045f)&&v>=-.075f&&v<=1;
+            bool hit=s.intersect(r.position,dir,u,v,t,.045f);
+            bool bar=hit&&s.onMoveBar(u,v);
+            bool body=hit&&v>=0&&v<=1;
             if(hand.squeeze<.32f)waitGrip[i]=false;
             bool grip=!waitGrip[i]&&!optical.shown[i]&&hand.squeeze>((drag.mask&(1<<i))?.32f:.56f);
             bool selecting=hand.trigger>.55f;
             bool was=drag.mask&(1<<i);
             // The desktop menu bar, window corners and scrollbars keep their normal clicks.
-            bool rim=hit&&(u<.025f||u>.975f)&&v>.22f&&v<.78f;
-            bool top=hit&&v<(desktop?0.f:.06f)&&u>.15f&&u<.85f;
-            bool handle=top||(rim&&(!desktop||u<0||u>1));
+            bool rim=body&&(u<.025f||u>.975f)&&v>.22f&&v<.78f;
+            bool handle=bar||(rim&&(!desktop||u<0||u>1));
             bool latch=was&&(dragPinch[i]?selecting:grip);
             if(!latch){
-                if(!hit||!(grip||(handle&&selecting&&!prevClick[i])))continue;
+                if(!((grip&&(body||bar))||(handle&&selecting&&!prevClick[i])))continue;
                 dragPinch[i]=!grip;
             }
             mask|=1<<i;
@@ -304,12 +305,11 @@ struct App{
         return true;
     }
     bool dragPinch[2]{};
-    void handles(Mesh& hud,Pose plane,Screen s,float u,float v,bool desktop){
+    void resizeHandles(Mesh& hud,Pose plane,Screen s,float u,float v){
         auto at=[&](float x,float y){return plane.position+rot(plane.orientation,s.at(x,y)+V{0,0,.004f});};
         auto bar=[&](float x,float y,float w,float h){
             hud.quad(at(x,y),at(x+w,y),at(x+w,y+h),at(x,y+h),{.56f,.92f,.85f});
         };
-        if(v<.09f&&u>.15f&&u<.85f)bar(.425f,desktop?-.026f:.018f,.15f,.008f);
         if(v>.22f&&v<.78f&&(u<.075f||u>.925f))bar(u<.5f?-.015f:1.01f,.4f,.005f,.2f);
     }
     bool fingertip(int i,Pose plane,Screen s,float& u,float& v,bool& pressed,bool& down){
@@ -358,7 +358,8 @@ struct App{
         float w=panelWidth*.5f,h=w*.625f;
         Vertex a={point({-w,h,0}),{0,0,-1}},b={point({w,h,0}),{1,0,-1}},c={point({w,-h,0}),{1,1,-1}},d={point({-w,-h,0}),{0,1,-1}};
         hud.data.insert(hud.data.end(),{a,b,c,a,c,d});
-        bool click=false;int x=-1,y=-1;
+        Screen face{2*w,2*h,0};
+        bool overBar=false,click=false;int x=-1,y=-1;
         for(int i=0;i<2;i++){
             optical.draw(hud,i,head.position);
             Hand hand=tr.hand[i];bool down=hand.trigger>.55||(hand.buttons&1);
@@ -366,11 +367,13 @@ struct App{
             if(!(hand.buttons&8))continue;
             auto r=mul(inv(panel),hand.aim);V dir=rot(r.orientation,{0,0,-1});
             float u,v;
-            bool near=fingertip(i,panel,{2*w,2*h,0},u,v,tapped,down);
+            bool near=fingertip(i,panel,face,u,v,tapped,down);
             if(!near&&dir.z>-.03)continue;
             float t=near?0:-r.position.z/dir.z;if(t<0||t>5)continue;
             V p=near?V{(u-.5f)*2*w,(.5f-v)*2*h,0}:r.position+dir*t;p.z=.012;
-            handles(hud,panel,{2*w,2*h,0},.5f+.5f*p.x/w,.5f-.5f*p.y/h,false);
+            u=.5f+p.x/face.w;v=.5f-p.y/face.h;
+            overBar|=face.onMoveBar(u,v);
+            resizeHandles(hud,panel,face,u,v);
             V color=down?V{1,.74,.28}:V{.51,1,.85};
             V dx={.002f,0,0};
             if(!near)hud.quad(hand.aim.position-dx,hand.aim.position+dx,point(p)+dx,point(p)-dx,color*.8f);
@@ -384,6 +387,7 @@ struct App{
             }
             if(!moving&&!click&&fabsf(p.x)<=w&&fabsf(p.y)<=h&&(x<0||tapped||near)){click=tapped;if(tapped)side=i;x=int(720*(p.x/w+1));y=int(450*(1-p.y/h));}
         }
+        hud.moveBar(panel,face,overBar,moving&&!drag.edge);
         auto bitmap=env->CallObjectMethod(activity,ui,x,y,click,back,optical.shown[0]||optical.shown[1]);
         if(click)LOG("%s select via %s",overlay?"Game menu":"Room",optical.shown[0]||optical.shown[1]?"hands":"Touch");
         if(bitmap){painter.upload(env,bitmap);env->DeleteLocalRef(bitmap);}
@@ -448,11 +452,11 @@ struct App{
         strip(plane,s,0,1,1,editing?-3:-2);
         // Use the very same surface for drawing, touch and ray hit testing.
         if(editing){s={1.38f,1.38f*info[22]/1440.f,0};plane=drawer;}
-        float start=editing?0:1+.016f/s.h,end=editing?1:start+info[22]*s.w/(1440.f*s.h);
+        float start=editing?0:s.toolbarV(),end=editing?1:start+info[22]*s.w/(1440.f*s.h);
         strip(plane,s,start,end,info[22]/900,-1);
         auto point=[&](V a){return plane.position+rot(plane.orientation,a);};
         int px=-1,py=-1,button=0;float x=-1,y=-1,wheel=0;
-        bool tap=false,toolbarDown=false;
+        bool overBar=false,tap=false,toolbarDown=false;
         for(int i=0;i<2;++i){
             optical.draw(hud,i,head.position);
             auto& hand=tr.hand[i];
@@ -475,7 +479,10 @@ struct App{
                 u=std::clamp(u,0.f,1.f);v=std::clamp(v,0.f,1.f);
             }
             if(v<-.075f||v>end)continue;
-            if(!editing)handles(hud,plane,s,u,v,true);
+            if(!editing){
+                overBar|=s.onMoveBar(u,v);
+                resizeHandles(hud,plane,s,u,v);
+            }
             V p=s.at(u,v)+V{0,0,.008f};
             V tint=down?V{1,.74,.28}:V{.51,1,.85};
             V dx={.0012f,0,0};
@@ -491,6 +498,7 @@ struct App{
                 x=u;y=v;button=owner==i?1:0;wheel=i?rightStick.wheel():(travel?0:hand.y);
             }
         }
+        if(!editing)hud.moveBar(plane,s,overBar,moving&&!drag.edge);
         auto bmp=env->CallObjectMethod(activity,desktopPanel,x,y,button,wheel,px,py,(jboolean)tap,(jboolean)toolbarDown);
         if(bmp){painter.upload(env,bmp);env->DeleteLocalRef(bmp);}
     }

@@ -6,6 +6,16 @@
 // surface and inverse are used for both eyes and both tracked pointing rays.
 struct Screen {
     float w,h,curve;
+    // Reserve a strip outside the picture. Use width to size it so the
+    // target stays equally reachable on wide and tall desktops. The toolbar
+    // and keyboard start below the entire target, even when faded out.
+    float barGap() const {return std::clamp(.022f*w,.024f,.062f)/h;}
+    float barV() const {return 1+barGap();}
+    float toolbarV() const {return 1+2*barGap();}
+    float barHalfWidth() const {return std::clamp(.08f*w,.078f,.22f)/w;}
+    bool onMoveBar(float u,float v) const {
+        return fabsf(u-.5f)<=barHalfWidth()+.025f&&fabsf(v-barV())<=.86f*barGap();
+    }
     V at(float u,float v) const {
         float s=u-.5f,y=(.5f-v)*h;
         if(curve<.001f)return {s*w,y,0};

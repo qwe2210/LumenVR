@@ -13,5 +13,27 @@ int main(){
             assert(fabsf(u-r)<.0001f && fabsf(v-b)<.0001f && fabsf(t-1)<.0001f);n++;
         }
     }
+    // Window drag targets are outside both the content and the tool strip.
+    // Test the same dimensions before and after the toolbar disappears.
+    int targets=0;
+    for(float width:{.62f,.68f,1.54f,1.94f,2.15f,2.65f,3.6f})
+    for(float aspect:{.75f,1.f,1.6f,16.f/9,32.f/9})
+    for(float arc:{0.f,.32f,1.1f}){
+        Screen s{width,width/aspect,arc};
+        assert(s.barV()>1&&s.barV()<s.toolbarV());
+        assert(!s.onMoveBar(.5f,-.026f)&&!s.onMoveBar(.5f,.018f));
+        assert(!s.onMoveBar(.5f,1)&&!s.onMoveBar(.5f,s.toolbarV()));
+        assert(!s.onMoveBar(.5f,s.toolbarV()+704*aspect/1440));
+        assert(!s.onMoveBar(.5f+s.barHalfWidth()+.04f,s.barV()));
+        for(float x:{-.15f,.15f})for(float du:{-1.f,0.f,1.f})for(float dv:{-.8f,0.f,.8f}){
+            float u=.5f+du*s.barHalfWidth(),v=s.barV()+dv*s.barGap();
+            V eye{x,0,1.7f};
+            float a,b,t;
+            assert(s.intersect(eye,s.at(u,v)-eye,a,b,t));
+            assert(s.onMoveBar(a,b)&&b>1&&b<s.toolbarV());
+            targets++;
+        }
+    }
+    printf("Bottom handle rays isolated from window, toolbar and keyboard · %d cases\n",targets);
     printf("Curved ray and toolbar intersections OK · %d cases\n",n);
 }
